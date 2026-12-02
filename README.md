@@ -5,7 +5,7 @@ Manage EZGH Cloud infrastructure with Terraform.
 This provider is under development. Build it locally using the instructions below;
 there is no published Terraform Registry release yet.
 
-The provider covers projects, VPCs, subnets, firewalls, SSH keys,
+The provider covers projects, VPCs, network gateways, NAT gateways, route tables, subnets, firewalls, SSH keys,
 instances, volumes, databases with their backups, caches with their users, and file systems with their mount targets
 and access points, DNS zones and record sets, Web Certificates domain authorizations
 and certificates, Kubernetes clusters with their node groups, add-ons, access entries and pod

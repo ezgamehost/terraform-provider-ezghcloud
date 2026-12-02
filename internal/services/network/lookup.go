@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -30,7 +31,7 @@ func (d *lookup) Schema(_ context.Context, _ datasource.SchemaRequest, resp *dat
 		"resource_name":   schema.StringAttribute{Computed: true, Description: "IAM resource name."},
 		"status":          schema.StringAttribute{Computed: true, Description: "Service status."},
 	}
-	if d.kind != "firewall" {
+	if d.kind == "vpc" || d.kind == "subnet" {
 		a["ipv4_cidr"] = schema.StringAttribute{Computed: true, Description: "IPv4 address space."}
 		a["ipv6_cidr"] = schema.StringAttribute{Computed: true, Description: "Service-assigned IPv6 address space."}
 	}
@@ -51,8 +52,11 @@ func (d *lookup) Schema(_ context.Context, _ datasource.SchemaRequest, resp *dat
 			fields[n] = schema.Int64Attribute{Computed: true, Description: "Firewall rule " + n + "."}
 		}
 		a["rules"] = schema.SetNestedAttribute{Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: fields}, Description: "Complete firewall rules."}
+	case "network_gateway":
+		a["vpc_id"] = schema.StringAttribute{Computed: true, Description: "Attached VPC ID (vpc_), or null while detached."}
+		a["attachment_state"] = schema.StringAttribute{Computed: true, Description: "Gateway attachment state (detached or attached)."}
 	}
-	resp.Schema = schema.Schema{Description: "Look up an existing EZGH Cloud " + d.kind + " by its canonical ID.", Attributes: a}
+	resp.Schema = schema.Schema{Description: "Look up an existing EZGH Cloud " + strings.ReplaceAll(d.kind, "_", " ") + " by its canonical ID.", Attributes: a}
 }
 func (d *lookup) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
 	if req.ProviderData == nil {
@@ -71,18 +75,18 @@ func (d *lookup) Read(ctx context.Context, req datasource.ReadRequest, resp *dat
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	prefix := map[string]string{"vpc": "vpc_", "subnet": "sbn_", "firewall": "fwl_"}[d.kind]
+	prefix := map[string]string{"vpc": "vpc_", "subnet": "sbn_", "firewall": "fwl_", "network_gateway": "ngw_"}[d.kind]
 	if !validSlug(id.ValueString(), prefix) {
 		resp.Diagnostics.AddAttributeError(path.Root("id"), "Invalid resource ID", "Use the canonical prefixed resource ID.")
 		return
 	}
-	service, collection := "network", d.kind+"s"
+	service, collection := "network", strings.ReplaceAll(d.kind, "_", "-")+"s"
 	if d.kind == "firewall" {
 		service = "firewall"
 	}
 	response, err := d.client.Do(ctx, service, "GET", client.ProjectPath(d.client.OrganizationID, project.ValueString(), collection, id.ValueString()), nil)
 	if err != nil {
-		resp.Diagnostics.AddError("Look up "+d.kind, err.Error())
+		resp.Diagnostics.AddError("Look up "+strings.ReplaceAll(d.kind, "_", " "), err.Error())
 		return
 	}
 	resp.State.Raw = req.Config.Raw
@@ -117,6 +121,15 @@ func (d *lookup) Read(ctx context.Context, req datasource.ReadRequest, resp *dat
 		var m firewallModel
 		m.fromWire(ctx, v, response.Header.Get("ETag"))
 		values["id"], values["name"], values["description"], values["tags"], values["resource_name"], values["status"], values["rules"], values["etag"] = m.ID, m.Name, m.Description, m.Tags, m.ResourceName, m.Status, m.Rules, m.ETag
+	case "network_gateway":
+		var v networkGatewayWire
+		if err = response.Decode(&v); err != nil {
+			resp.Diagnostics.AddError("Decode network gateway", err.Error())
+			return
+		}
+		var m networkGatewayModel
+		m.fromWire(ctx, v)
+		values["id"], values["name"], values["description"], values["tags"], values["resource_name"], values["status"], values["vpc_id"], values["attachment_state"] = m.ID, m.Name, m.Description, m.Tags, m.ResourceName, m.Status, m.VPCID, m.AttachmentState
 	}
 	for name, value := range values {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(name), value)...)

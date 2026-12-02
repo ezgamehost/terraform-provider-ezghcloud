@@ -16,6 +16,8 @@ on 2026-11-01 and the corresponding target authorization handlers.
 | Subnet: route_table_id | Optional and computed: the table in use. PATCH in place when the configured value changes (set after initial create when configured); never sent when omitted |
 | Firewall: rules | Authoritative set replacement with If-Match |
 | Firewall: etag | Computed version for optimistic concurrency |
+| Network gateway: vpc_id | Optional: POST `/attach` after create when set; in-place `/detach` and `/attach` on change; `/detach` before DELETE when attached |
+| Network gateway: attachment_state | Computed (`detached` or `attached`) |
 | NAT gateway: name | PATCH in place (it has no description or tags) |
 | NAT gateway: vpc_id, subnet_id | Replace |
 | NAT gateway: public_ipv4_addresses | Computed at create; kept across updates; new on replacement |
@@ -46,7 +48,7 @@ conflicts preserve state. VPC deletion can return 204 while address withdrawal i
 pending, so the provider waits up to ten minutes for confirmed absence and retains
 state on interruption or failure.
 
-Read-only lookups exist for VPC, subnet and firewall by exact canonical ID. Fields
+Read-only lookups exist for VPC, subnet, firewall and network gateway by exact canonical ID. Fields
 outside this table are not managed by this first provider surface.
 
 `ezghcloud_nat_gateway`'s wire shape was checked against network-stack's OpenAPI document at

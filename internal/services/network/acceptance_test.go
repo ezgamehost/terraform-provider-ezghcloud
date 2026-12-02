@@ -298,3 +298,351 @@ data "ezghcloud_firewall" "test" {
 		},
 	})
 }
+
+func TestAccNetworkGatewayLifecycle(t *testing.T) {
+	var mu sync.Mutex
+	objects := map[string]map[string]any{}
+	versions := map[string]int{}
+	const (
+		vpcA   = "vpc_aaaaaaaaaaaa"
+		vpcB   = "vpc_bbbbbbbbbbbb"
+		ngwA   = "ngw_aaaaaaaaaaaa"
+		ngwB   = "ngw_bbbbbbbbbbbb"
+		rtbWeb = "rtb_aaaaaaaaaaaa"
+	)
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(parts) == 5 {
+			json.NewEncoder(w).Encode(map[string]any{"id": "prj_test"})
+			return
+		}
+		if len(parts) < 6 {
+			w.WriteHeader(404)
+			return
+		}
+		kind := parts[5]
+		var key, action string
+		if len(parts) > 6 {
+			key = parts[6]
+		}
+		if len(parts) > 7 {
+			action = parts[7]
+		}
+		current := objects[key]
+
+		if kind == "network-gateways" {
+			switch {
+			case r.Method == "POST" && action == "":
+				if r.Header.Get("Idempotency-Key") == "" {
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":{"code":"invalid_request"}}`))
+					return
+				}
+				var body map[string]any
+				json.NewDecoder(r.Body).Decode(&body)
+				if body["tags"] == nil {
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":{"code":"invalid_request","message":"tags cannot be null"}}`))
+					return
+				}
+				id := ngwA
+				if body["name"] == "extra" {
+					id = ngwB
+				}
+				current = map[string]any{
+					"id": "resource-uuid", "slug": id, "name": body["name"], "description": body["description"],
+					"tags": body["tags"], "resourceName": "ezgh:test:" + id, "organizationId": "org_test",
+					"projectId": "prj_test", "region": "test", "status": "available",
+					"vpc": nil, "attachmentState": "detached",
+					"createdAt": "2026-12-02T00:00:00.000Z", "updatedAt": "2026-12-02T00:00:00.000Z",
+				}
+				objects[id] = current
+				w.WriteHeader(201)
+				json.NewEncoder(w).Encode(current)
+				return
+			case r.Method == "POST" && action == "attach":
+				if current == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				if r.Header.Get("Idempotency-Key") == "" {
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":{"code":"invalid_request"}}`))
+					return
+				}
+				var body struct {
+					VPC string `json:"vpc"`
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				if objects[body.VPC] == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				if curVPC, _ := current["vpc"].(string); curVPC != "" && curVPC != body.VPC {
+					w.WriteHeader(409)
+					w.Write([]byte(`{"error":{"code":"gateway_attached"}}`))
+					return
+				}
+				for otherID, other := range objects {
+					if strings.HasPrefix(otherID, "ngw_") && otherID != key && other["vpc"] == body.VPC {
+						w.WriteHeader(409)
+						w.Write([]byte(`{"error":{"code":"vpc_has_gateway"}}`))
+						return
+					}
+				}
+				current["vpc"] = body.VPC
+				current["attachmentState"] = "attached"
+				json.NewEncoder(w).Encode(current)
+				return
+			case r.Method == "POST" && action == "detach":
+				if current == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				if r.Header.Get("Idempotency-Key") == "" {
+					w.WriteHeader(400)
+					w.Write([]byte(`{"error":{"code":"invalid_request"}}`))
+					return
+				}
+				current["vpc"] = nil
+				current["attachmentState"] = "detached"
+				json.NewEncoder(w).Encode(current)
+				return
+			case r.Method == "GET":
+				if current == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				json.NewEncoder(w).Encode(current)
+				return
+			case r.Method == "PATCH":
+				if current == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				var body map[string]any
+				json.NewDecoder(r.Body).Decode(&body)
+				for field, value := range body {
+					current[field] = value
+				}
+				json.NewEncoder(w).Encode(current)
+				return
+			case r.Method == "DELETE":
+				if current == nil {
+					w.WriteHeader(404)
+					w.Write([]byte(`{"error":{"code":"not_found"}}`))
+					return
+				}
+				if current["attachmentState"] != "detached" {
+					w.WriteHeader(409)
+					w.Write([]byte(`{"error":{"code":"gateway_attached","message":"detach it first"}}`))
+					return
+				}
+				delete(objects, key)
+				w.WriteHeader(204)
+				return
+			}
+		}
+
+		// Minimal VPC & route table endpoints used alongside network gateways.
+		if r.Method == "GET" && current == nil {
+			w.WriteHeader(404)
+			w.Write([]byte(`{"error":{"code":"not_found"}}`))
+			return
+		}
+		if r.Method == "DELETE" {
+			delete(objects, key)
+			w.WriteHeader(204)
+			return
+		}
+		if r.Method == "POST" {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			if kind == "vpcs" {
+				key = vpcA
+				if body["name"] == "vpc-b" {
+					key = vpcB
+				}
+				current = map[string]any{
+					"id": "resource-uuid", "slug": key, "name": body["name"], "description": body["description"],
+					"tags": body["tags"], "status": "available", "resourceName": "ezgh:test:" + key,
+					"organizationId": "org_test", "projectId": "prj_test",
+					"ipv4Cidr": body["ipv4Cidr"], "ipv6Cidr": "fd00::/56", "defaultFirewall": "fwl_bbbbbbbbbbbb",
+				}
+			} else if kind == "route-tables" {
+				key = rtbWeb
+				current = map[string]any{
+					"id": "resource-uuid", "slug": key, "name": body["name"], "description": body["description"],
+					"tags": body["tags"], "resourceName": "ezgh:test:" + key, "organizationId": "org_test",
+					"projectId": "prj_test", "vpc": body["vpc"], "main": false, "subnets": []string{},
+					"routes": fakeRoutes(body["routes"]),
+				}
+			}
+			objects[key] = current
+			versions[key]++
+			w.Header().Set("ETag", fmt.Sprintf(`"%d"`, versions[key]))
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(current)
+			return
+		}
+		if r.Method == "PATCH" {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			for field, value := range body {
+				current[field] = value
+			}
+			w.Header().Set("ETag", fmt.Sprintf(`"%d"`, versions[key]))
+			json.NewEncoder(w).Encode(current)
+			return
+		}
+		if r.Method == "PUT" {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			current["routes"] = fakeRoutes(body["routes"])
+			versions[key]++
+			w.Header().Set("ETag", fmt.Sprintf(`"%d"`, versions[key]))
+			json.NewEncoder(w).Encode(current)
+			return
+		}
+		w.Header().Set("ETag", fmt.Sprintf(`"%d"`, versions[key]))
+		json.NewEncoder(w).Encode(current)
+	}))
+	defer s.Close()
+
+	config := func(mainName, mainDesc, mainVPCExpr, extraVPCExpr string) string {
+		descLine := ""
+		if mainDesc != "" {
+			descLine = fmt.Sprintf(" description = %q\n", mainDesc)
+		}
+		mainVPCLine := ""
+		if mainVPCExpr != "" {
+			mainVPCLine = fmt.Sprintf(" vpc_id = %s\n", mainVPCExpr)
+		}
+		extraVPCLine := ""
+		if extraVPCExpr != "" {
+			extraVPCLine = fmt.Sprintf(" vpc_id = %s\n", extraVPCExpr)
+		}
+		return fmt.Sprintf(`
+provider "ezghcloud" {
+ api_token = "test"
+ organization_id = "org_test"
+ endpoints = { network = %[1]q, orgs = %[1]q }
+}
+resource "ezghcloud_vpc" "a" {
+ project_id = "prj_test"
+ name = "vpc-a"
+ ipv4_cidr = "10.42.0.0/16"
+}
+resource "ezghcloud_vpc" "b" {
+ project_id = "prj_test"
+ name = "vpc-b"
+ ipv4_cidr = "10.43.0.0/16"
+}
+resource "ezghcloud_network_gateway" "main" {
+ project_id = "prj_test"
+ name = %[2]q
+%[3]s%[4]s tags = { env = "prod" }
+}
+resource "ezghcloud_network_gateway" "extra" {
+ project_id = "prj_test"
+ name = "extra"
+%[5]s}
+resource "ezghcloud_route_table" "web" {
+ project_id = "prj_test"
+ vpc_id = ezghcloud_vpc.a.id
+ name = "web"
+ routes = [
+  { destination = "0.0.0.0/0", target_type = "networkGateway", target_id = ezghcloud_network_gateway.main.id },
+  { destination = "::/0", target_type = "networkGateway", target_id = ezghcloud_network_gateway.main.id },
+ ]
+}
+data "ezghcloud_network_gateway" "main" {
+ project_id = "prj_test"
+ id = ezghcloud_network_gateway.main.id
+}
+`, s.URL, mainName, descLine, mainVPCLine, extraVPCLine)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(cloudprovider.New("test")())},
+		Steps: []resource.TestStep{
+			{
+				Config: config("main", "internet gateway", "ezghcloud_vpc.a.id", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "id", ngwA),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "name", "main"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "description", "internet gateway"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "vpc_id", vpcA),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "attachment_state", "attached"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "status", "available"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "tags.env", "prod"),
+					resource.TestCheckResourceAttr("data.ezghcloud_network_gateway.main", "vpc_id", vpcA),
+					resource.TestCheckResourceAttr("data.ezghcloud_network_gateway.main", "attachment_state", "attached"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "id", ngwB),
+					resource.TestCheckNoResourceAttr("ezghcloud_network_gateway.extra", "vpc_id"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "attachment_state", "detached"),
+					resource.TestCheckResourceAttr("ezghcloud_route_table.web", "routes.#", "2"),
+				),
+			},
+			{
+				ResourceName:      "ezghcloud_network_gateway.main",
+				ImportState:       true,
+				ImportStateId:     "org_test/prj_test/" + ngwA,
+				ImportStateVerify: true,
+			},
+			{
+				ResourceName:      "ezghcloud_network_gateway.extra",
+				ImportState:       true,
+				ImportStateId:     "org_test/prj_test/" + ngwB,
+				ImportStateVerify: true,
+			},
+			{
+				// Rename, clear description, and move main from VPC A -> VPC B.
+				Config: config("main-renamed", "", "ezghcloud_vpc.b.id", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "id", ngwA),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "name", "main-renamed"),
+					resource.TestCheckNoResourceAttr("ezghcloud_network_gateway.main", "description"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "vpc_id", vpcB),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "attachment_state", "attached"),
+					resource.TestCheckNoResourceAttr("ezghcloud_network_gateway.extra", "vpc_id"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "attachment_state", "detached"),
+				),
+			},
+			{
+				// Attach extra from null -> VPC A.
+				Config: config("main-renamed", "", "ezghcloud_vpc.b.id", "ezghcloud_vpc.a.id"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "vpc_id", vpcA),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "attachment_state", "attached"),
+				),
+			},
+			{
+				// Detach extra back to null while keeping main attached (so destroy exercises both attached and detached deletes).
+				Config: config("main-renamed", "", "ezghcloud_vpc.b.id", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("ezghcloud_network_gateway.extra", "vpc_id"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.extra", "attachment_state", "detached"),
+					resource.TestCheckResourceAttr("ezghcloud_network_gateway.main", "vpc_id", vpcB),
+				),
+			},
+		},
+		CheckDestroy: func(_ *terraform.State) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(objects) != 0 {
+				return fmt.Errorf("network gateway test resources remain: %v", objects)
+			}
+			return nil
+		},
+	})
+}

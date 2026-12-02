@@ -21,11 +21,37 @@ resource "ezghcloud_vpc" "app" {
   ipv4_cidr  = "10.40.0.0/16"
 }
 
-resource "ezghcloud_subnet" "app" {
+resource "ezghcloud_network_gateway" "app" {
+  project_id = var.project_id
+  name       = "app"
+  vpc_id     = ezghcloud_vpc.app.id
+}
+
+resource "ezghcloud_route_table" "app" {
   project_id = var.project_id
   vpc_id     = ezghcloud_vpc.app.id
   name       = "app"
-  ipv4_cidr  = "10.40.1.0/24"
+
+  routes = [
+    {
+      destination = "0.0.0.0/0"
+      target_type = "networkGateway"
+      target_id   = ezghcloud_network_gateway.app.id
+    },
+    {
+      destination = "::/0"
+      target_type = "networkGateway"
+      target_id   = ezghcloud_network_gateway.app.id
+    },
+  ]
+}
+
+resource "ezghcloud_subnet" "app" {
+  project_id     = var.project_id
+  vpc_id         = ezghcloud_vpc.app.id
+  name           = "app"
+  ipv4_cidr      = "10.40.1.0/24"
+  route_table_id = ezghcloud_route_table.app.id
 }
 
 resource "ezghcloud_firewall" "app" {
