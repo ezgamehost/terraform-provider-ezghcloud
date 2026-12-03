@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -97,5 +99,73 @@ func TestSchema(t *testing.T) {
 	}
 	if _, ok := sr.Schema.Blocks["domain"]; !ok {
 		t.Error("no domain block")
+	}
+}
+
+// Caching left out plans cdn-api's defaults (off), a response without it (a cdn-api from before
+// caching) reads as them, and a body sends it only when it isn't them.
+func TestCache(t *testing.T) {
+	ctx := context.Background()
+	var sr resource.SchemaResponse
+	(&distributionResource{}).Schema(ctx, resource.SchemaRequest{}, &sr)
+	a := sr.Schema.Attributes["cache"]
+	if !a.IsOptional() || !a.IsComputed() {
+		t.Fatal("cache isn't optional and computed")
+	}
+	planned, _ := a.(schema.SingleNestedAttribute).Default.(interface {
+		DefaultObject(context.Context, defaults.ObjectRequest, *defaults.ObjectResponse)
+	})
+	var dr defaults.ObjectResponse
+	planned.DefaultObject(ctx, defaults.ObjectRequest{}, &dr)
+	if !dr.PlanValue.Equal(cacheOff) {
+		t.Errorf("default %v", dr.PlanValue)
+	}
+
+	var m distributionModel
+	var v view
+	if err := json.Unmarshal([]byte(`{"slug":"cdn_2m9x0a7qpe4k","origin":{"host":"o.example.com","port":443,"protocol":"https","hostHeader":"viewer"}}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	m.fromAPI(ctx, v, "org")
+	var d diag.Diagnostics
+	got, _ := types.ObjectValueFrom(ctx, cacheAttrTypes, m.Cache)
+	if !got.Equal(cacheOff) {
+		t.Errorf("read without cache: %v", got)
+	}
+	if _, sent := m.body(ctx, &d)["cache"]; sent {
+		t.Error("the defaults were sent")
+	}
+
+	if err := json.Unmarshal([]byte(`{"slug":"cdn_2m9x0a7qpe4k","cache":{"enabled":true,"defaultTtlSeconds":3600,"bypassCookies":["wordpress_logged_in_"]}}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	m.fromAPI(ctx, v, "org")
+	body, _ := json.Marshal(m.body(ctx, &d)["cache"])
+	if want := `{"bypassCookies":["wordpress_logged_in_"],"defaultTtlSeconds":3600,"enabled":true}`; d.HasError() || string(body) != want {
+		t.Errorf("%s\nwant %s", body, want)
+	}
+
+	for name, c := range map[string]*cache{
+		"ttl -1":       {DefaultTTLSeconds: types.Int64Value(-1)},
+		"ttl too long": {DefaultTTLSeconds: types.Int64Value(MaxDefaultTTLSeconds + 1)},
+		"cookie ;":     {BypassCookies: types.ListValueMust(types.StringType, []attr.Value{types.StringValue("a;b")})},
+		"21 cookies": {BypassCookies: types.ListValueMust(types.StringType, func() []attr.Value {
+			out := []attr.Value{}
+			for i := range 21 {
+				out = append(out, types.StringValue(string(rune('a'+i))))
+			}
+			return out
+		}())},
+	} {
+		m := model()
+		m.Cache = c
+		if !validate(m).HasError() {
+			t.Errorf("%s: no error at plan", name)
+		}
+	}
+	m = model()
+	m.Cache = &cache{DefaultTTLSeconds: types.Int64Value(MaxDefaultTTLSeconds), BypassCookies: types.ListValueMust(types.StringType, []attr.Value{types.StringValue("wordpress_logged_in_")})}
+	if d := validate(m); d.HasError() {
+		t.Error(errorsOf(d))
 	}
 }

@@ -22,6 +22,7 @@ A CDN distribution, by ID.
 
 ### Read-Only
 
+- `cache` (Attributes) Caching at every location. (see [below for nested schema](#nestedatt--cache))
 - `default_hostname` (String) d<12>.ezghcdn.com: the CNAME target of its domains.
 - `description` (String) Description.
 - `domain` (Attributes List) Its own domains. (see [below for nested schema](#nestedatt--domain))
@@ -32,6 +33,16 @@ A CDN distribution, by ID.
 - `resource_name` (String) IAM resource name.
 - `status` (String) deploying or deployed.
 - `tags` (Map of String) Resource tags.
+
+<a id="nestedatt--cache"></a>
+### Nested Schema for `cache`
+
+Read-Only:
+
+- `bypass_cookies` (List of String) Cookie name prefixes whose requests go to the origin.
+- `default_ttl_seconds` (Number) Seconds to cache a response whose origin gives no freshness of its own.
+- `enabled` (Boolean) Whether responses are cached.
+
 
 <a id="nestedatt--domain"></a>
 ### Nested Schema for `domain`
