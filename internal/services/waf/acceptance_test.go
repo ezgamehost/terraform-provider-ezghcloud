@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -184,7 +185,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		send(200, map[string]any{"slug": cdn, "name": "web", "description": nil, "tags": map[string]any{"team": "web"}, "enabled": true,
 			"origin":  map[string]any{"host": "origin.example.com", "port": 443, "protocol": "https", "hostHeader": "viewer", "bucket": nil},
 			"domains": []any{}, "rewrites": []any{map[string]any{"pattern": "^/a$", "replacement": "/b"}},
-			"sso": map[string]any{"required": true, "applicationId": "app", "issuer": "https://login.example.com"}, "waf": f.cdnWaf})
+			"sso": map[string]any{"required": true, "applicationId": "app", "issuer": "https://login.example.com"}, "waf": f.cdnWaf, "cache": cdnCache})
 	case len(parts) == 6 && parts[5] == "wafs" && r.Method == "POST":
 		f.next++
 		slug := fmt.Sprintf("waf_%012d", f.next)
@@ -404,6 +405,9 @@ removed {
 	}})
 }
 
+// The distribution caches: attaching, changing and detaching its WAF must keep that.
+var cdnCache = map[string]any{"enabled": true, "defaultTtlSeconds": float64(3600), "bypassCookies": []any{"wordpress_logged_in_"}}
+
 func TestAccCDNDistributionWAF(t *testing.T) {
 	f := newFixture(t)
 	r := "ezghcloud_cdn_distribution_waf.web"
@@ -427,9 +431,9 @@ resource "ezghcloud_cdn_distribution_waf" "web" {
 			if id := s.RootModule().Resources["ezghcloud_waf."+name].Primary.ID; f.cdnWaf == nil || f.cdnWaf["wafId"] != id {
 				return fmt.Errorf("distribution has WAF %v, not %s", f.cdnWaf, id)
 			}
-			// The distribution goes back as it was, sign-in and rewrites included, at the ETag read.
+			// The distribution goes back as it was, sign-in, rewrites and caching included, at the ETag read.
 			last := f.cdnPuts[len(f.cdnPuts)-1]
-			if last["sso"] == nil || last["rewrites"] == nil || last["name"] != "web" {
+			if last["sso"] == nil || last["rewrites"] == nil || last["name"] != "web" || !reflect.DeepEqual(last["cache"], cdnCache) {
 				return fmt.Errorf("the replace dropped part of the distribution: %v", last)
 			}
 			return nil
@@ -450,7 +454,7 @@ resource "ezghcloud_cdn_distribution_waf" "web" {
 		{Config: f.provider() + wafConfig("block", loginLimit), Check: func(*terraform.State) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if v, ok := f.cdnPuts[len(f.cdnPuts)-1]["waf"]; !ok || v != nil || f.cdnWaf != nil {
+			if v, ok := f.cdnPuts[len(f.cdnPuts)-1]["waf"]; !ok || v != nil || f.cdnWaf != nil || !reflect.DeepEqual(f.cdnPuts[len(f.cdnPuts)-1]["cache"], cdnCache) {
 				return fmt.Errorf("detach sent %v; distribution WAF %v", f.cdnPuts[len(f.cdnPuts)-1], f.cdnWaf)
 			}
 			return nil

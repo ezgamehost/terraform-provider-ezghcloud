@@ -224,3 +224,31 @@ resource "ezghcloud_cdn_distribution" "web" {
 `, Check: resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "domain.0.hostname", "www.example.com")},
 	}})
 }
+
+// What this resource doesn't manage (rewrites, sign-in, caching), set elsewhere, survives its
+// updates: each replace sends it back as last read.
+func TestAccCDNDistributionKeepsUnmanaged(t *testing.T) {
+	f := newFixture(t)
+	const slug = "cdn_000000000001"
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(f, true, "")},
+		{PreConfig: func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			d := f.items[slug]
+			d["rewrites"] = []any{map[string]any{"pattern": "^/[^.]*$", "replacement": "/index.html"}}
+			d["sso"] = map[string]any{"required": true, "applicationId": "app", "issuer": "https://login.example.com"}
+			d["cache"] = map[string]any{"enabled": true, "defaultTtlSeconds": 60, "bypassCookies": []any{"wp-postpass_"}}
+			f.versions[slug]++
+		}, Config: config(f, false, ""), Check: func(*terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			d := f.items[slug]
+			if d["enabled"] != false || d["rewrites"] == nil || fmt.Sprint(d["sso"]) != "map[required:true]" ||
+				fmt.Sprint(d["cache"]) != "map[bypassCookies:[wp-postpass_] defaultTtlSeconds:60 enabled:true]" {
+				return fmt.Errorf("the replace dropped what it doesn't manage: %v", d)
+			}
+			return nil
+		}},
+	}})
+}

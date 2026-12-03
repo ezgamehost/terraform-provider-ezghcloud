@@ -76,8 +76,9 @@ func (r *cdnDistributionWAFResource) read(ctx context.Context, m *cdnDistributio
 }
 
 // spec is the distribution as a replace sends it back: every field it was read with, so the
-// replace changes only waf. Rewrites go only when there are some and sign-in only when it's
-// required (left out is none and off), and a bucket origin as its bucket alone.
+// replace changes only waf. Rewrites go only when there are some, sign-in only when it's required
+// and caching only when it isn't the defaults (left out is none, off and off; a cdn-api from
+// before them refuses the field), and a bucket origin as its bucket alone.
 func spec(raw map[string]json.RawMessage) (map[string]any, error) {
 	var d struct {
 		Name        string            `json:"name"`
@@ -90,6 +91,11 @@ func spec(raw map[string]json.RawMessage) (map[string]any, error) {
 		SSO         *struct {
 			Required bool `json:"required"`
 		} `json:"sso"`
+		Cache *struct {
+			Enabled           bool  `json:"enabled"`
+			DefaultTTLSeconds int64 `json:"defaultTtlSeconds"`
+			BypassCookies     []any `json:"bypassCookies"`
+		} `json:"cache"`
 	}
 	b, _ := json.Marshal(raw)
 	if err := json.Unmarshal(b, &d); err != nil {
@@ -108,6 +114,12 @@ func spec(raw map[string]json.RawMessage) (map[string]any, error) {
 	}
 	if d.SSO != nil && d.SSO.Required {
 		body["sso"] = map[string]bool{"required": true}
+	}
+	if c := d.Cache; c != nil && (c.Enabled || c.DefaultTTLSeconds != 0 || len(c.BypassCookies) > 0) {
+		if c.BypassCookies == nil {
+			c.BypassCookies = []any{}
+		}
+		body["cache"] = map[string]any{"enabled": c.Enabled, "defaultTtlSeconds": c.DefaultTTLSeconds, "bypassCookies": c.BypassCookies}
 	}
 	return body, nil
 }

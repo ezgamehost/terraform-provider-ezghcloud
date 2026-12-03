@@ -4,6 +4,7 @@ package cdn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -43,6 +44,52 @@ var (
 // etagKey is where a distribution's ETag is kept in private state: its document carries no
 // version, and an update is conditional on the one last read.
 const etagKey = "etag"
+
+// carryKey is where the fields of a distribution this resource doesn't manage are kept in private
+// state, as last read, so a replace sends them back instead of resetting them (carried).
+const carryKey = "carry"
+
+// carried is what of a distribution's document this resource doesn't manage, as a replace must
+// send it back: rewrites when there are some, sign-in when it's required and caching when it isn't
+// the defaults (left out is none, off and off, and a cdn-api from before them refuses the field).
+// The waf is left out, which keeps it.
+func carried(doc []byte) map[string]any {
+	var d struct {
+		Rewrites []any `json:"rewrites"`
+		SSO      *struct {
+			Required bool `json:"required"`
+		} `json:"sso"`
+		Cache *struct {
+			Enabled           bool  `json:"enabled"`
+			DefaultTTLSeconds int64 `json:"defaultTtlSeconds"`
+			BypassCookies     []any `json:"bypassCookies"`
+		} `json:"cache"`
+	}
+	out := map[string]any{}
+	if json.Unmarshal(doc, &d) != nil {
+		return out
+	}
+	if len(d.Rewrites) > 0 {
+		out["rewrites"] = d.Rewrites
+	}
+	if d.SSO != nil && d.SSO.Required {
+		out["sso"] = map[string]bool{"required": true}
+	}
+	if c := d.Cache; c != nil && (c.Enabled || c.DefaultTTLSeconds != 0 || len(c.BypassCookies) > 0) {
+		if c.BypassCookies == nil {
+			c.BypassCookies = []any{}
+		}
+		out["cache"] = map[string]any{"enabled": c.Enabled, "defaultTtlSeconds": c.DefaultTTLSeconds, "bypassCookies": c.BypassCookies}
+	}
+	return out
+}
+
+// withCarried is body with the carried fields of a read added.
+func withCarried(body, carry map[string]any) map[string]any {
+	out := maps.Clone(body)
+	maps.Copy(out, carry)
+	return out
+}
 
 func Resources() []func() resource.Resource {
 	return []func() resource.Resource{func() resource.Resource { return &distributionResource{} }}
@@ -293,15 +340,19 @@ func (r *distributionResource) Update(ctx context.Context, req resource.UpdateRe
 	body := m.body(ctx, &resp.Diagnostics)
 	etag, diags := req.Private.GetKey(ctx, etagKey)
 	resp.Diagnostics.Append(diags...)
+	carry, diags := req.Private.GetKey(ctx, carryKey)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	var kept map[string]any
+	_ = json.Unmarshal(carry, &kept) // none before the first read that kept them
 	var headers http.Header
 	if len(etag) > 0 {
 		headers = http.Header{"If-Match": {string(etag)}}
 	}
 	at := distributionPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString())
-	out, err := r.client.DoWithHeaders(ctx, service, "PUT", at, body, headers)
+	out, err := r.client.DoWithHeaders(ctx, service, "PUT", at, withCarried(body, kept), headers)
 	var e *client.Error
 	if errors.As(err, &e) && e.StatusCode == 412 {
 		// Attaching or detaching a WAF (ezghcloud_cdn_distribution_waf) moves the ETag without
@@ -322,7 +373,7 @@ func (r *distributionResource) Update(ctx context.Context, req resource.UpdateRe
 			resp.Diagnostics.AddError("Distribution changed since refresh", m.ID.ValueString()+" was changed outside this plan. Refresh and plan again.")
 			return
 		}
-		out, err = r.client.DoWithHeaders(ctx, service, "PUT", at, body, http.Header{"If-Match": {cur.Header.Get("ETag")}})
+		out, err = r.client.DoWithHeaders(ctx, service, "PUT", at, withCarried(body, carried(cur.Body)), http.Header{"If-Match": {cur.Header.Get("ETag")}})
 	}
 	r.save(ctx, &m, out, err, &resp.State, resp.Private, &resp.Diagnostics)
 }
@@ -384,6 +435,10 @@ func (r *distributionResource) save(ctx context.Context, m *distributionModel, o
 	d.Append(s.Set(ctx, m)...)
 	if etag := out.Header.Get("ETag"); etag != "" && private != nil {
 		d.Append(private.SetKey(ctx, etagKey, []byte(etag))...)
+	}
+	if private != nil {
+		carry, _ := json.Marshal(carried(out.Body))
+		d.Append(private.SetKey(ctx, carryKey, carry)...)
 	}
 }
 
