@@ -41,6 +41,7 @@ resource "ezghcloud_cdn_distribution" "web" {
 
 ### Optional
 
+- `cache` (Attributes) Caching of cacheable responses at every location. Left out, caching is off. (see [below for nested schema](#nestedatt--cache))
 - `description` (String) Description, at most 1,000 characters; null clears it.
 - `domain` (Block List) One of your own domains, at most 10. Attaching its certificate needs certificates.certificates.use on it. (see [below for nested schema](#nestedblock--domain))
 - `enabled` (Boolean) false keeps the distribution and serves nothing for it. Defaults to true.
@@ -66,6 +67,16 @@ Optional:
 - `host_header` (String) The Host header the origin gets: viewer (the visitor's) or origin (host). Defaults to viewer.
 - `port` (Number) 1 to 65535. Defaults to 443 for https and 80 for http.
 - `protocol` (String) https or http. With https the origin's certificate must be valid for host. Defaults to https.
+
+
+<a id="nestedatt--cache"></a>
+### Nested Schema for `cache`
+
+Optional:
+
+- `bypass_cookies` (List of String) Cookie name prefixes, at most 20: a request with a cookie whose name starts with one goes to the origin and isn't cached.
+- `default_ttl_seconds` (Number) Seconds to cache a response whose origin sets no Cache-Control, CDN-Cache-Control or Expires, 0 to 31536000. 0 (the default) caches only what the origin marks cacheable.
+- `enabled` (Boolean) Whether responses are cached. Defaults to false.
 
 
 <a id="nestedblock--domain"></a>

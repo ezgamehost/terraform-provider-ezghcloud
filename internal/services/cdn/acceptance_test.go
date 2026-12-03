@@ -194,22 +194,15 @@ func TestAccCDNDistributionETagMovedByWAF(t *testing.T) {
 				}
 				return nil
 			})},
-		// Caching turned on elsewhere between refresh and apply, with the WAF move: the retry sends
-		// back the reread's caching, not the stale one.
+		// Caching (managed here) turned on elsewhere between refresh and apply, with the WAF move:
+		// the retry sees a change to what it manages and stops.
 		{PreConfig: func() {
 			f.mu.Lock()
 			f.stale, f.change = 1, func(d map[string]any) {
 				d["cache"] = map[string]any{"enabled": true, "defaultTtlSeconds": float64(60), "bypassCookies": []any{}}
 			}
 			f.mu.Unlock()
-		}, Config: config(f, true, "domain {\n hostname = \"www.example.com\"\n certificate_id = \"crt_2m9x0a7qpe4k\"\n}"), Check: func(*terraform.State) error {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			if c := fmt.Sprint(f.items["cdn_000000000001"]["cache"]); c != "map[bypassCookies:[] defaultTtlSeconds:60 enabled:true]" {
-				return fmt.Errorf("the retry dropped caching: %s", c)
-			}
-			return nil
-		}},
+		}, Config: config(f, true, "domain {\n hostname = \"www.example.com\"\n certificate_id = \"crt_2m9x0a7qpe4k\"\n}"), ExpectError: regexp.MustCompile(`Distribution changed since refresh`)},
 		{PreConfig: func() {
 			f.mu.Lock()
 			f.stale, f.change = 1, func(d map[string]any) { d["name"] = "renamed" }
@@ -241,8 +234,9 @@ resource "ezghcloud_cdn_distribution" "web" {
 	}})
 }
 
-// What this resource doesn't manage (rewrites, sign-in, caching), set elsewhere, survives its
-// updates: each replace sends it back as last read.
+// What this resource doesn't manage (rewrites, sign-in), set elsewhere, survives its updates: each
+// replace sends it back as last read. Caching it manages: turned on elsewhere and not in config,
+// the update turns it off.
 func TestAccCDNDistributionKeepsUnmanaged(t *testing.T) {
 	f := newFixture(t)
 	const slug = "cdn_000000000001"
@@ -260,11 +254,45 @@ func TestAccCDNDistributionKeepsUnmanaged(t *testing.T) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			d := f.items[slug]
-			if d["enabled"] != false || d["rewrites"] == nil || fmt.Sprint(d["sso"]) != "map[required:true]" ||
-				fmt.Sprint(d["cache"]) != "map[bypassCookies:[wp-postpass_] defaultTtlSeconds:60 enabled:true]" {
+			if d["enabled"] != false || d["rewrites"] == nil || fmt.Sprint(d["sso"]) != "map[required:true]" || d["cache"] != nil {
 				return fmt.Errorf("the replace dropped what it doesn't manage: %v", d)
 			}
 			return nil
 		}},
+	}})
+}
+
+// Caching set in config is sent and reads back without a diff; taken out of config, it's off and
+// left out of the replace.
+func TestAccCDNDistributionCache(t *testing.T) {
+	f := newFixture(t)
+	withCache := func(c string) string {
+		return f.provider() + `
+resource "ezghcloud_cdn_distribution" "web" {
+ project_id = "prj"
+ name = "web"
+ origin = { host = "origin.example.com" }
+` + c + `
+}
+`
+	}
+	sent := func(want bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if _, ok := f.items["cdn_000000000001"]["cache"]; ok != want {
+				return fmt.Errorf("cache sent: %t", ok)
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: withCache(`cache = { enabled = true, bypass_cookies = ["wordpress_logged_in_", "wp-postpass_"] }`), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.enabled", "true"),
+			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.default_ttl_seconds", "0"),
+			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.bypass_cookies.1", "wp-postpass_"),
+			sent(true))},
+		{Config: withCache(""), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.enabled", "false"),
+			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.bypass_cookies.#", "0"),
+			sent(false))},
 	}})
 }
