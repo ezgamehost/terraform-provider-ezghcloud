@@ -224,38 +224,3 @@ resource "ezghcloud_cdn_distribution" "web" {
 `, Check: resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "domain.0.hostname", "www.example.com")},
 	}})
 }
-
-// Caching set in config is sent and reads back without a diff; taken out of config, it's off and
-// left out of the replace.
-func TestAccCDNDistributionCache(t *testing.T) {
-	f := newFixture(t)
-	withCache := func(c string) string {
-		return f.provider() + `
-resource "ezghcloud_cdn_distribution" "web" {
- project_id = "prj"
- name = "web"
- origin = { host = "origin.example.com" }
-` + c + `
-}
-`
-	}
-	sent := func(want bool) resource.TestCheckFunc {
-		return func(*terraform.State) error {
-			if _, ok := f.items["cdn_000000000001"]["cache"]; ok != want {
-				return fmt.Errorf("cache sent: %t", ok)
-			}
-			return nil
-		}
-	}
-	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: withCache(`cache = { enabled = true, bypass_cookies = ["wordpress_logged_in_", "wp-postpass_"] }`), Check: resource.ComposeAggregateTestCheckFunc(
-			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.enabled", "true"),
-			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.default_ttl_seconds", "0"),
-			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.bypass_cookies.1", "wp-postpass_"),
-			sent(true))},
-		{Config: withCache(""), Check: resource.ComposeAggregateTestCheckFunc(
-			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.enabled", "false"),
-			resource.TestCheckResourceAttr("ezghcloud_cdn_distribution.web", "cache.bypass_cookies.#", "0"),
-			sent(false))},
-	}})
-}

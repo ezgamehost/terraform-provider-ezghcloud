@@ -22,10 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -41,14 +38,6 @@ const MaxDomains = 10
 var (
 	prefixedID    = regexp.MustCompile(`^cdn_[a-z0-9]{12}$`)
 	certificateID = regexp.MustCompile(`^crt_[a-z0-9]{12}$`)
-	// A cookie name's characters (RFC 6265's token), 1 to 64 of them.
-	cookiePrefix = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]{1,64}$")
-)
-
-// Caching's limits (cdn-api's cache.go).
-const (
-	MaxDefaultTTLSeconds = 31536000
-	MaxBypassCookies     = 20
 )
 
 // etagKey is where a distribution's ETag is kept in private state: its document carries no
@@ -75,23 +64,7 @@ type distributionModel struct {
 	Enabled         types.Bool   `tfsdk:"enabled"`
 	DefaultHostname types.String `tfsdk:"default_hostname"`
 	Status          types.String `tfsdk:"status"`
-	Cache           *cache       `tfsdk:"cache"`
 }
-
-// cache is caching at every location; left out, it's off.
-type cache struct {
-	Enabled           types.Bool  `tfsdk:"enabled"`
-	DefaultTTLSeconds types.Int64 `tfsdk:"default_ttl_seconds"`
-	BypassCookies     types.List  `tfsdk:"bypass_cookies"`
-}
-
-var cacheAttrTypes = map[string]attr.Type{"enabled": types.BoolType, "default_ttl_seconds": types.Int64Type, "bypass_cookies": types.ListType{ElemType: types.StringType}}
-
-// cacheOff is caching as cdn-api has it when it's left out.
-var cacheOff = types.ObjectValueMust(cacheAttrTypes, map[string]attr.Value{
-	"enabled": types.BoolValue(false), "default_ttl_seconds": types.Int64Value(0), "bypass_cookies": types.ListValueMust(types.StringType, []attr.Value{}),
-})
-
 type origin struct {
 	Host       types.String `tfsdk:"host"`
 	Protocol   types.String `tfsdk:"protocol"`
@@ -114,12 +87,6 @@ type view struct {
 	}
 	Domains []struct{ Hostname, CertificateID string }
 	Enabled bool
-	// Absent from a cdn-api from before caching, which is caching off.
-	Cache *struct {
-		Enabled           bool     `json:"enabled"`
-		DefaultTTLSeconds int64    `json:"defaultTtlSeconds"`
-		BypassCookies     []string `json:"bypassCookies"`
-	} `json:"cache"`
 }
 
 func (m *distributionModel) fromAPI(ctx context.Context, v view, org string) {
@@ -132,14 +99,6 @@ func (m *distributionModel) fromAPI(ctx context.Context, v view, org string) {
 	m.Tags, _ = types.MapValueFrom(ctx, types.StringType, v.Tags)
 	m.Origin = &origin{Host: types.StringValue(v.Origin.Host), Protocol: types.StringValue(v.Origin.Protocol), Port: types.Int64Value(v.Origin.Port),
 		HostHeader: types.StringValue(v.Origin.HostHeader)}
-	m.Cache = &cache{Enabled: types.BoolValue(false), DefaultTTLSeconds: types.Int64Value(0), BypassCookies: types.ListValueMust(types.StringType, []attr.Value{})}
-	if c := v.Cache; c != nil {
-		if c.BypassCookies == nil {
-			c.BypassCookies = []string{}
-		}
-		m.Cache.Enabled, m.Cache.DefaultTTLSeconds = types.BoolValue(c.Enabled), types.Int64Value(c.DefaultTTLSeconds)
-		m.Cache.BypassCookies, _ = types.ListValueFrom(ctx, types.StringType, c.BypassCookies)
-	}
 	// No domain is null, as no block is in config.
 	m.Domains = nil
 	for _, d := range v.Domains {
@@ -157,19 +116,9 @@ func (m *distributionModel) body(ctx context.Context, d *diag.Diagnostics) map[s
 		domains = append(domains, map[string]string{"hostname": x.Hostname.ValueString(), "certificateId": x.CertificateID.ValueString()})
 	}
 	o := m.Origin
-	body := map[string]any{"name": m.Name.ValueString(), "description": m.Description.ValueStringPointer(), "tags": tags, "enabled": m.Enabled.ValueBool(),
+	return map[string]any{"name": m.Name.ValueString(), "description": m.Description.ValueStringPointer(), "tags": tags, "enabled": m.Enabled.ValueBool(),
 		"origin":  map[string]any{"host": o.Host.ValueString(), "protocol": o.Protocol.ValueString(), "port": o.Port.ValueInt64(), "hostHeader": o.HostHeader.ValueString()},
 		"domains": domains}
-	// Caching is sent unless it's off at the defaults, which is what leaving it out means (and a
-	// cdn-api from before caching refuses the field).
-	if c := m.Cache; c != nil {
-		cookies := []string{}
-		d.Append(c.BypassCookies.ElementsAs(ctx, &cookies, false)...)
-		if c.Enabled.ValueBool() || c.DefaultTTLSeconds.ValueInt64() != 0 || len(cookies) > 0 {
-			body["cache"] = map[string]any{"enabled": c.Enabled.ValueBool(), "defaultTtlSeconds": c.DefaultTTLSeconds.ValueInt64(), "bypassCookies": cookies}
-		}
-	}
-	return body
 }
 
 type distributionResource struct{ client *client.Client }
@@ -201,14 +150,6 @@ func (*distributionResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"enabled":          schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "false keeps the distribution and serves nothing for it. Defaults to true."},
 			"default_hostname": schema.StringAttribute{Computed: true, Description: "d<12>.ezghcdn.com: the hostname it serves at once, and the CNAME target of its domains. Never changes.", PlanModifiers: keepString},
 			"status":           schema.StringAttribute{Computed: true, Description: "deploying after every change until every location has it, then deployed."},
-			"cache": schema.SingleNestedAttribute{Optional: true, Computed: true, Default: objectdefault.StaticValue(cacheOff),
-				Description: "Caching of cacheable responses at every location. Left out, caching is off.", Attributes: map[string]schema.Attribute{
-					"enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Whether responses are cached. Defaults to false."},
-					"default_ttl_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(0),
-						Description: "Seconds to cache a response whose origin sets no Cache-Control, CDN-Cache-Control or Expires, 0 to 31536000. 0 (the default) caches only what the origin marks cacheable."},
-					"bypass_cookies": schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: listdefault.StaticValue(types.ListValueMust(types.StringType, []attr.Value{})),
-						Description: "Cookie name prefixes, at most 20: a request with a cookie whose name starts with one goes to the origin and isn't cached."},
-				}},
 		},
 		Blocks: map[string]schema.Block{
 			"domain": schema.ListNestedBlock{Description: "One of your own domains, at most 10. Attaching its certificate needs certificates.certificates.use on it.",
@@ -230,9 +171,7 @@ func (*distributionResource) ValidateConfig(ctx context.Context, req resource.Va
 	var m distributionModel
 	var o types.Object
 	var domains types.List
-	var c types.Object
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("name"), &m.Name)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("cache"), &c)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("origin"), &o)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("domain"), &domains)...)
 	if resp.Diagnostics.HasError() {
@@ -244,10 +183,6 @@ func (*distributionResource) ValidateConfig(ctx context.Context, req resource.Va
 	}
 	if known(domains) {
 		resp.Diagnostics.Append(domains.ElementsAs(ctx, &m.Domains, false)...)
-	}
-	if known(c) {
-		m.Cache = &cache{}
-		resp.Diagnostics.Append(c.As(ctx, m.Cache, basetypes.ObjectAsOptions{UnhandledUnknownAsEmpty: true})...)
 	}
 	if !resp.Diagnostics.HasError() {
 		resp.Diagnostics.Append(validate(m)...)
@@ -274,22 +209,6 @@ func validate(m distributionModel) diag.Diagnostics {
 	}
 	if len(m.Domains) > MaxDomains {
 		d.AddAttributeError(path.Root("domain"), "Too many domains", fmt.Sprintf("A distribution has at most %d domains; this has %d.", MaxDomains, len(m.Domains)))
-	}
-	if c := m.Cache; c != nil {
-		p := path.Root("cache")
-		if known(c.DefaultTTLSeconds) && (c.DefaultTTLSeconds.ValueInt64() < 0 || c.DefaultTTLSeconds.ValueInt64() > MaxDefaultTTLSeconds) {
-			d.AddAttributeError(p.AtName("default_ttl_seconds"), "Invalid default TTL", fmt.Sprintf("Must be from 0 to %d seconds.", MaxDefaultTTLSeconds))
-		}
-		if known(c.BypassCookies) {
-			if n := len(c.BypassCookies.Elements()); n > MaxBypassCookies {
-				d.AddAttributeError(p.AtName("bypass_cookies"), "Too many bypass cookies", fmt.Sprintf("At most %d; this has %d.", MaxBypassCookies, n))
-			}
-			for i, e := range c.BypassCookies.Elements() {
-				if s, ok := e.(types.String); ok && known(s) && !cookiePrefix.MatchString(s.ValueString()) {
-					d.AddAttributeError(p.AtName("bypass_cookies").AtListIndex(i), "Invalid cookie prefix", "Give 1 to 64 characters of a cookie name, without spaces or ()<>@,;:\\\"/[]?={}.")
-				}
-			}
-		}
 	}
 	seen := map[string]bool{}
 	for i, x := range m.Domains {
@@ -500,11 +419,6 @@ func (*distributionDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 		"domain": dschema.ListNestedAttribute{Computed: true, Description: "Its own domains.", NestedObject: dschema.NestedAttributeObject{Attributes: map[string]dschema.Attribute{
 			"hostname": computed("Hostname."), "certificate_id": computed("Web Certificates certificate (crt_)."),
 		}}},
-		"cache": dschema.SingleNestedAttribute{Computed: true, Description: "Caching at every location.", Attributes: map[string]dschema.Attribute{
-			"enabled":             dschema.BoolAttribute{Computed: true, Description: "Whether responses are cached."},
-			"default_ttl_seconds": dschema.Int64Attribute{Computed: true, Description: "Seconds to cache a response whose origin gives no freshness of its own."},
-			"bypass_cookies":      dschema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "Cookie name prefixes whose requests go to the origin."},
-		}},
 	}}
 }
 func (d *distributionDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
