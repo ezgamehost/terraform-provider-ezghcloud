@@ -3,9 +3,12 @@ package cdn
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -97,5 +100,28 @@ func TestSchema(t *testing.T) {
 	}
 	if _, ok := sr.Schema.Blocks["domain"]; !ok {
 		t.Error("no domain block")
+	}
+}
+
+// State from before the carry was kept has none: the replace starts from a fresh read, its carry and
+// its ETag. A carry in state (even an empty one) is used as it is, without a read.
+func TestLastReadWithoutCarry(t *testing.T) {
+	reads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads++
+		w.Header().Set("ETag", `"7"`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"slug":"cdn_2m9x0a7qpe4k","rewrites":[{"pattern":"^/a$","replacement":"/b"}],"sso":{"required":true},"cache":{"enabled":true,"defaultTtlSeconds":60,"bypassCookies":[]}}`))
+	}))
+	defer srv.Close()
+	r := &distributionResource{client: client.New(client.Config{Token: "t", OrganizationID: "org", Endpoints: map[string]string{"cdn": srv.URL}})}
+	ctx := context.Background()
+	kept, etag, err := r.lastRead(ctx, "/v1/organizations/org/projects/prj/distributions/cdn_2m9x0a7qpe4k", nil, []byte(`"3"`))
+	if err != nil || etag != `"7"` || reads != 1 || kept["rewrites"] == nil || kept["sso"] == nil || kept["cache"] == nil {
+		t.Fatalf("without a carry: %v %q %d %v", kept, etag, reads, err)
+	}
+	kept, etag, err = r.lastRead(ctx, "/x", []byte(`{}`), []byte(`"3"`))
+	if err != nil || etag != `"3"` || reads != 1 || len(kept) != 0 {
+		t.Errorf("with an empty carry: %v %q %d %v", kept, etag, reads, err)
 	}
 }

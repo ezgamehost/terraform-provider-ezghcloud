@@ -84,6 +84,22 @@ func carried(doc []byte) map[string]any {
 	return out
 }
 
+// lastRead is what a replace sends back and the ETag it's conditional on: private state's, or, for
+// state from before the carry was kept (a provider upgrade applied without a refresh), a fresh
+// read's, so the first replace doesn't clear what this resource doesn't manage.
+func (r *distributionResource) lastRead(ctx context.Context, at string, carry, etag []byte) (map[string]any, string, error) {
+	if carry != nil {
+		var kept map[string]any
+		_ = json.Unmarshal(carry, &kept)
+		return kept, string(etag), nil
+	}
+	cur, err := r.client.Do(ctx, service, "GET", at, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	return carried(cur.Body), cur.Header.Get("ETag"), nil
+}
+
 // withCarried is body with the carried fields of a read added.
 func withCarried(body, carry map[string]any) map[string]any {
 	out := maps.Clone(body)
@@ -345,13 +361,16 @@ func (r *distributionResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var kept map[string]any
-	_ = json.Unmarshal(carry, &kept) // none before the first read that kept them
-	var headers http.Header
-	if len(etag) > 0 {
-		headers = http.Header{"If-Match": {string(etag)}}
-	}
 	at := distributionPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString())
+	kept, ifMatch, err := r.lastRead(ctx, at, carry, etag)
+	if err != nil {
+		apiError(&resp.Diagnostics, err)
+		return
+	}
+	var headers http.Header
+	if ifMatch != "" {
+		headers = http.Header{"If-Match": {ifMatch}}
+	}
 	out, err := r.client.DoWithHeaders(ctx, service, "PUT", at, withCarried(body, kept), headers)
 	var e *client.Error
 	if errors.As(err, &e) && e.StatusCode == 412 {

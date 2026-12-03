@@ -194,6 +194,22 @@ func TestAccCDNDistributionETagMovedByWAF(t *testing.T) {
 				}
 				return nil
 			})},
+		// Caching turned on elsewhere between refresh and apply, with the WAF move: the retry sends
+		// back the reread's caching, not the stale one.
+		{PreConfig: func() {
+			f.mu.Lock()
+			f.stale, f.change = 1, func(d map[string]any) {
+				d["cache"] = map[string]any{"enabled": true, "defaultTtlSeconds": float64(60), "bypassCookies": []any{}}
+			}
+			f.mu.Unlock()
+		}, Config: config(f, true, "domain {\n hostname = \"www.example.com\"\n certificate_id = \"crt_2m9x0a7qpe4k\"\n}"), Check: func(*terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if c := fmt.Sprint(f.items["cdn_000000000001"]["cache"]); c != "map[bypassCookies:[] defaultTtlSeconds:60 enabled:true]" {
+				return fmt.Errorf("the retry dropped caching: %s", c)
+			}
+			return nil
+		}},
 		{PreConfig: func() {
 			f.mu.Lock()
 			f.stale, f.change = 1, func(d map[string]any) { d["name"] = "renamed" }
