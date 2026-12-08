@@ -11,7 +11,8 @@ resource in state.
 | Database `project_id`, `engine`, `subnet_id`, `storage_volume_type` | Refused at plan, an unknown value too (a replaced subnet or project): nothing replaces a database, since a replacement destroys its data and restorable range. The error says to create a new database and move the data, or restore into a new one |
 | Database `source_*` | Set once at create, never a replacement: removing a restore's source must never destroy the database. A later change or removal is saved to state only, with a plan warning |
 | Database `engine_version` | Refused at plan: a replacement would destroy data. Major upgrades go through a blue/green deployment; its switchover keeps the `dbi_`, name and endpoint, so set the new version after it and nothing is replaced |
-| Database `storage_size_gib` | Grows in place; shrinking is refused at plan |
+| Database `storage_size_gib` | Grows in place. A floor: a value below the database's size (it may have grown automatically) is a plan warning and no change, with or without `storage_max_size_gib` |
+| Database `storage_max_size_gib` | Optional; grows storage automatically up to it. Removing it sends `maxSizeGiB: null`, which turns automatic growth off |
 | Database `instance_type` | Changes in place, with a plan warning that a blue/green switchover to a new instance type wants the config set to it, not a resize back |
 | Database `description` | `""` reads back as `""` (the API shows it as null) |
 | Database `name`, `description`, `tags`, `instance_type`, `storage_iops`, `storage_throughput_mbps`, `allowed_source_cidrs`, backup and maintenance windows, `backup_retention_days`, `parameters`, `log_exports`, `deletion_protection` | One `PATCH` in place, sending only what changed beyond the row fields |

@@ -133,6 +133,7 @@ func TestModifyPlanStorageFloor(t *testing.T) {
 		state, plan := available(ctx), available(ctx)
 		state.StorageSizeGiB, state.StorageMaxSizeGiB = types.Int64Value(70), max
 		plan.StorageSizeGiB, plan.StorageMaxSizeGiB = types.Int64Value(50), max
+		plan.Status, plan.OperationID = types.StringUnknown(), types.StringUnknown() // the framework's doing on any diff
 		resp := modifyPlan(t, state, plan)
 		if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 || !strings.Contains(resp.Diagnostics.Warnings()[0].Summary(), "storage_size_gib is below the database's size") {
 			t.Fatalf("max %v: %v", max, resp.Diagnostics)
@@ -141,6 +142,9 @@ func TestModifyPlanStorageFloor(t *testing.T) {
 		resp.Plan.Get(ctx, &got)
 		if got.StorageSizeGiB.ValueInt64() != 70 {
 			t.Fatalf("max %v: planned %v", max, got.StorageSizeGiB)
+		}
+		if want := asState(t, &databaseResource{}, &state).Raw; !resp.Plan.Raw.Equal(want) {
+			t.Fatalf("max %v: plan differs from state:\n%v\n%v", max, resp.Plan.Raw, want)
 		}
 	}
 }
@@ -474,5 +478,28 @@ func TestDatabaseDeleteWaitsOut(t *testing.T) {
 	r.Delete(ctx, resource.DeleteRequest{State: asState(t, r, &m)}, &resp)
 	if resp.Diagnostics.HasError() || deletes != 1 || gets != 3 {
 		t.Fatalf("diag=%v deletes=%d gets=%d", resp.Diagnostics, deletes, gets)
+	}
+}
+
+// An IOPS change doesn't resend sizeGiB: the database may have grown since refresh.
+func TestDatabaseUpdateIOPSOmitsSize(t *testing.T) {
+	ctx := context.Background()
+	var body string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			b, _ := io.ReadAll(r.Body)
+			body = string(b)
+		}
+		w.Header().Set("Location", "/v1/organizations/org_test/operations/op1")
+		w.WriteHeader(202)
+		_, _ = w.Write([]byte(`{"id":"op1","status":"succeeded"}`))
+	})
+	r := &databaseResource{client: c}
+	state, plan := available(ctx), available(ctx)
+	state.StorageIOPS, plan.StorageIOPS = types.Int64Value(3000), types.Int64Value(4000)
+	resp := resource.UpdateResponse{State: asState(t, r, &state)}
+	r.Update(ctx, resource.UpdateRequest{State: asState(t, r, &state), Plan: tfsdk.Plan{Schema: schemaOf(r).Schema, Raw: asState(t, r, &plan).Raw}}, &resp)
+	if !strings.Contains(body, `"iops":4000`) || strings.Contains(body, "sizeGiB") {
+		t.Fatalf("%s %v", body, resp.Diagnostics)
 	}
 }

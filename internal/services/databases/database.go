@@ -208,7 +208,21 @@ func (r *databaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	if known(plan.StorageSizeGiB) && plan.StorageSizeGiB.ValueInt64() < state.StorageSizeGiB.ValueInt64() {
 		resp.Diagnostics.AddAttributeWarning(path.Root("storage_size_gib"), "storage_size_gib is below the database's size",
 			fmt.Sprintf("The database is %d GiB and storage never shrinks (it may have grown automatically), so this is no change. Set storage_size_gib to at least %[1]d to match.", state.StorageSizeGiB.ValueInt64()))
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("storage_size_gib"), state.StorageSizeGiB)...)
+		// Unknown status and operation_id are what the framework sets on any diff; when the size is the only one, restoring them makes the plan equal the state.
+		plan.StorageSizeGiB = state.StorageSizeGiB
+		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+		same := plan
+		if !known(same.Status) {
+			same.Status = state.Status
+		}
+		if !known(same.OperationID) {
+			same.OperationID = state.OperationID
+		}
+		if tmp := resp.Plan; !tmp.Raw.Equal(req.State.Raw) {
+			if d := tmp.Set(ctx, &same); !d.HasError() && tmp.Raw.Equal(req.State.Raw) {
+				resp.Plan = tmp
+			}
+		}
 	}
 }
 
@@ -336,7 +350,10 @@ func (r *databaseResource) Update(ctx context.Context, req resource.UpdateReques
 		body["instanceType"] = m.InstanceType.ValueString()
 	}
 	if !m.StorageSizeGiB.Equal(old.StorageSizeGiB) || !m.StorageIOPS.Equal(old.StorageIOPS) || !m.StorageThroughputMBps.Equal(old.StorageThroughputMBps) {
-		storage := map[string]any{"sizeGiB": m.StorageSizeGiB.ValueInt64()}
+		storage := map[string]any{}
+		if !m.StorageSizeGiB.Equal(old.StorageSizeGiB) { // a stale size would shrink a database that grew since refresh
+			storage["sizeGiB"] = m.StorageSizeGiB.ValueInt64()
+		}
 		setInt(storage, "iops", m.StorageIOPS)
 		setInt(storage, "throughputMBps", m.StorageThroughputMBps)
 		body["storage"] = storage
