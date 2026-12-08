@@ -244,7 +244,9 @@ data "ezghcloud_database" "orders" {
 				resource.TestCheckResourceAttr("ezghcloud_database.orders", "parameters.work_mem", "16MB"),
 				resource.TestCheckResourceAttr("data.ezghcloud_database.orders", "parameters.shared_buffers", "128MB"))},
 			{Config: config("gs-1.xlarge", 40, "17"), ExpectError: regexp.MustCompile(`blue/green deployment`)},
-			{Config: config("gs-1.xlarge", 20, "18"), ExpectError: regexp.MustCompile(`Storage can't shrink`)},
+			// storage_size_gib is a floor: a lower value is a warning and plans no change.
+			{Config: config("gs-1.xlarge", 20, "18", "16MB"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("ezghcloud_database.orders", plancheck.ResourceActionNoop)}},
+				Check: resource.TestCheckResourceAttr("ezghcloud_database.orders", "storage_size_gib", "40")},
 			// Nothing replaces a database: these are refused at plan, never a -/+.
 			{Config: strings.Replace(config("gs-1.xlarge", 40, "18", "16MB"), "sbn_123456789abc", "sbn_999999999999", 1), ExpectError: regexp.MustCompile(`subnet_id can't change`)},
 			{Config: strings.Replace(config("gs-1.xlarge", 40, "18", "16MB"), `engine = "postgresql"`, `engine = "postgres"`, 1), ExpectError: regexp.MustCompile(`engine can't change`)},
