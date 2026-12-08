@@ -39,6 +39,7 @@ type databaseFields struct {
 	StorageSizeGiB        types.Int64  `tfsdk:"storage_size_gib"`
 	StorageIOPS           types.Int64  `tfsdk:"storage_iops"`
 	StorageThroughputMBps types.Int64  `tfsdk:"storage_throughput_mbps"`
+	StorageMaxSizeGiB     types.Int64  `tfsdk:"storage_max_size_gib"`
 	VPCID                 types.String `tfsdk:"vpc_id"`
 	SubnetID              types.String `tfsdk:"subnet_id"`
 	AllowedSourceCIDRs    types.List   `tfsdk:"allowed_source_cidrs"`
@@ -69,6 +70,7 @@ type databaseView struct {
 	Storage                                                                                         struct {
 		VolumeType                    string
 		SizeGiB, IOPS, ThroughputMBps int64
+		MaxSizeGiB                    *int64
 	}
 	AllowedSourceCidrs, LogExports []string
 	Endpoint                       *struct {
@@ -125,7 +127,8 @@ func (*databaseResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		"engine_version":          optional("Engine major version. Required unless restoring, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version."),
 		"instance_type":           schema.StringAttribute{Required: true, Description: "A gp-1 or gs-1 instance type. Changes in place. After a blue/green switchover to a new instance type, set it to that type."},
 		"storage_volume_type":     optional("Storage volume type, gp1. It can't change: " + noReplace),
-		"storage_size_gib":        schema.Int64Attribute{Required: true, Description: "Storage size in GiB. Grows in place; shrinking is refused."},
+		"storage_size_gib":        schema.Int64Attribute{Required: true, Description: "Storage size in GiB. Grows in place. It's a floor: a value below the database's size (for example after automatic growth) is a warning and changes nothing."},
+		"storage_max_size_gib":    schema.Int64Attribute{Optional: true, Description: "Grow storage automatically up to this many GiB. Unset turns automatic growth off."},
 		"storage_iops":            optionalInt("Provisioned storage IOPS. Changes in place."),
 		"storage_throughput_mbps": optionalInt("Provisioned storage throughput in MB/s. Changes in place."),
 		"vpc_id":                  computed("VPC of the subnet."),
@@ -203,7 +206,9 @@ func (r *databaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 			fmt.Sprintf("Applying resizes the database from %[1]s to %[2]s. If a blue/green deployment's switchover moved it to %[1]s, set instance_type to %[1]s instead.", state.InstanceType.ValueString(), plan.InstanceType.ValueString()))
 	}
 	if known(plan.StorageSizeGiB) && plan.StorageSizeGiB.ValueInt64() < state.StorageSizeGiB.ValueInt64() {
-		resp.Diagnostics.AddAttributeError(path.Root("storage_size_gib"), "Storage can't shrink", fmt.Sprintf("storage_size_gib must be at least %d.", state.StorageSizeGiB.ValueInt64()))
+		resp.Diagnostics.AddAttributeWarning(path.Root("storage_size_gib"), "storage_size_gib is below the database's size",
+			fmt.Sprintf("The database is %d GiB and storage never shrinks (it may have grown automatically), so this is no change. Set storage_size_gib to at least %[1]d to match.", state.StorageSizeGiB.ValueInt64()))
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("storage_size_gib"), state.StorageSizeGiB)...)
 	}
 }
 
@@ -228,6 +233,7 @@ func (r *databaseResource) Create(ctx context.Context, req resource.CreateReques
 	setString(storage, "volumeType", m.StorageVolumeType)
 	setInt(storage, "iops", m.StorageIOPS)
 	setInt(storage, "throughputMBps", m.StorageThroughputMBps)
+	setInt(storage, "maxSizeGiB", m.StorageMaxSizeGiB)
 	body["storage"] = storage
 	backup := map[string]any{}
 	setInt(backup, "retentionDays", m.BackupRetentionDays)
@@ -334,6 +340,17 @@ func (r *databaseResource) Update(ctx context.Context, req resource.UpdateReques
 		setInt(storage, "iops", m.StorageIOPS)
 		setInt(storage, "throughputMBps", m.StorageThroughputMBps)
 		body["storage"] = storage
+	}
+	if !m.StorageMaxSizeGiB.Equal(old.StorageMaxSizeGiB) {
+		storage, _ := body["storage"].(map[string]any)
+		if storage == nil {
+			storage = map[string]any{}
+			body["storage"] = storage
+		}
+		storage["maxSizeGiB"] = nil // null turns automatic growth off
+		if known(m.StorageMaxSizeGiB) {
+			storage["maxSizeGiB"] = m.StorageMaxSizeGiB.ValueInt64()
+		}
 	}
 	if !m.BackupRetentionDays.Equal(old.BackupRetentionDays) || !m.BackupWindowUTC.Equal(old.BackupWindowUTC) {
 		backup := map[string]any{}
@@ -473,6 +490,7 @@ func (f *databaseFields) fill(ctx context.Context, v databaseView, org string) {
 	f.StorageSizeGiB = types.Int64Value(v.Storage.SizeGiB)
 	f.StorageIOPS = types.Int64Value(v.Storage.IOPS)
 	f.StorageThroughputMBps = types.Int64Value(v.Storage.ThroughputMBps)
+	f.StorageMaxSizeGiB = types.Int64PointerValue(v.Storage.MaxSizeGiB)
 	f.VPCID = types.StringValue(v.VPC)
 	f.SubnetID = types.StringValue(v.Subnet)
 	f.AllowedSourceCIDRs = stringList(ctx, v.AllowedSourceCidrs)

@@ -20,7 +20,7 @@ A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoin
 - `instance_type` (String) A gp-1 or gs-1 instance type. Changes in place. After a blue/green switchover to a new instance type, set it to that type.
 - `name` (String) Database name.
 - `project_id` (String) Project identifier. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
-- `storage_size_gib` (Number) Storage size in GiB. Grows in place; shrinking is refused.
+- `storage_size_gib` (Number) Storage size in GiB. Grows in place. It's a floor: a value below the database's size (for example after automatic growth) is a warning and changes nothing.
 - `subnet_id` (String) Subnet (sbn_) the endpoint lives in. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
 
 ### Optional
@@ -41,6 +41,7 @@ A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoin
 - `source_database_id` (String) Restore this database (dbi_) at source_time into the new database. Only applies at create: a later change or removal is ignored.
 - `source_time` (String) Point in time to restore source_database_id at, an RFC 3339 instant. Only applies at create: a later change or removal is ignored.
 - `storage_iops` (Number) Provisioned storage IOPS. Changes in place.
+- `storage_max_size_gib` (Number) Grow storage automatically up to this many GiB. Unset turns automatic growth off.
 - `storage_throughput_mbps` (Number) Provisioned storage throughput in MB/s. Changes in place.
 - `storage_volume_type` (String) Storage volume type, gp1. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
 - `tags` (Map of String) Resource tags.

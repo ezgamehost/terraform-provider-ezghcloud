@@ -41,7 +41,8 @@ Read an existing EZGH Cloud database by its ID.
 - `resource_name` (String) IAM resource name.
 - `status` (String) What the database is doing.
 - `storage_iops` (Number) Provisioned storage IOPS. Changes in place.
-- `storage_size_gib` (Number) Storage size in GiB. Grows in place; shrinking is refused.
+- `storage_max_size_gib` (Number) Grow storage automatically up to this many GiB. Unset turns automatic growth off.
+- `storage_size_gib` (Number) Storage size in GiB. Grows in place. It's a floor: a value below the database's size (for example after automatic growth) is a warning and changes nothing.
 - `storage_throughput_mbps` (Number) Provisioned storage throughput in MB/s. Changes in place.
 - `storage_volume_type` (String) Storage volume type, gp1. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
 - `subnet_id` (String) Subnet (sbn_) the endpoint lives in. It can't change: a replacement would destroy the database's data, so a change is refused at plan.

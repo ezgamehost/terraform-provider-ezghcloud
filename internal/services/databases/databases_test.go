@@ -2,6 +2,7 @@ package databases
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,16 +126,56 @@ func TestDatabaseCreateTimeoutKeepsDatabase(t *testing.T) {
 	}
 }
 
-func TestDatabaseShrinkRefused(t *testing.T) {
+// storage_size_gib is a floor: a configuration below the database's size is a warning and no change.
+func TestModifyPlanStorageFloor(t *testing.T) {
+	ctx := context.Background()
+	for _, max := range []types.Int64{types.Int64Null(), types.Int64Value(200)} {
+		state, plan := available(ctx), available(ctx)
+		state.StorageSizeGiB, state.StorageMaxSizeGiB = types.Int64Value(70), max
+		plan.StorageSizeGiB, plan.StorageMaxSizeGiB = types.Int64Value(50), max
+		resp := modifyPlan(t, state, plan)
+		if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 || !strings.Contains(resp.Diagnostics.Warnings()[0].Summary(), "storage_size_gib is below the database's size") {
+			t.Fatalf("max %v: %v", max, resp.Diagnostics)
+		}
+		var got databaseModel
+		resp.Plan.Get(ctx, &got)
+		if got.StorageSizeGiB.ValueInt64() != 70 {
+			t.Fatalf("max %v: planned %v", max, got.StorageSizeGiB)
+		}
+	}
+}
+
+func TestModifyPlanStorageGrows(t *testing.T) {
 	ctx := context.Background()
 	state, plan := available(ctx), available(ctx)
-	plan.StorageSizeGiB = types.Int64Value(10)
-	if resp := modifyPlan(t, state, plan); !resp.Diagnostics.HasError() {
-		t.Fatal("shrink planned")
+	state.StorageSizeGiB, plan.StorageSizeGiB = types.Int64Value(70), types.Int64Value(80)
+	resp := modifyPlan(t, state, plan)
+	var got databaseModel
+	resp.Plan.Get(ctx, &got)
+	if resp.Diagnostics.HasError() || len(resp.Diagnostics) != 0 || got.StorageSizeGiB.ValueInt64() != 80 {
+		t.Fatalf("%v %v", resp.Diagnostics, got.StorageSizeGiB)
 	}
-	plan.StorageSizeGiB = types.Int64Value(40)
-	if resp := modifyPlan(t, state, plan); resp.Diagnostics.HasError() {
-		t.Fatal(resp.Diagnostics)
+}
+
+func TestDatabaseUpdateMaxStorageNull(t *testing.T) {
+	ctx := context.Background()
+	var body string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			b, _ := io.ReadAll(r.Body)
+			body = string(b)
+		}
+		w.Header().Set("Location", "/v1/organizations/org_test/operations/op1")
+		w.WriteHeader(202)
+		_, _ = w.Write([]byte(`{"id":"op1","status":"succeeded"}`))
+	})
+	r := &databaseResource{client: c}
+	state, plan := available(ctx), available(ctx)
+	state.StorageMaxSizeGiB, plan.StorageMaxSizeGiB = types.Int64Value(200), types.Int64Null()
+	resp := resource.UpdateResponse{State: asState(t, r, &state)}
+	r.Update(ctx, resource.UpdateRequest{State: asState(t, r, &state), Plan: tfsdk.Plan{Schema: schemaOf(r).Schema, Raw: asState(t, r, &plan).Raw}}, &resp)
+	if !strings.Contains(body, `"storage":{"maxSizeGiB":null}`) {
+		t.Fatalf("%s %v", body, resp.Diagnostics)
 	}
 }
 
