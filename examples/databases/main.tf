@@ -1,13 +1,13 @@
 terraform {
   required_providers {
     ezghcloud = {
-      source = "ezgamehost/ezghcloud"
+      source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      version = "~> 0.19.0"
     }
   }
 }
 
 # Supply EZGHCLOUD_API_TOKEN and EZGHCLOUD_ORGANIZATION_ID in the environment.
-# Until a Registry release exists, configure a local provider dev override.
 provider "ezghcloud" {}
 
 variable "project_id" {

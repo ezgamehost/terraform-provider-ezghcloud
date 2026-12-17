@@ -2,11 +2,30 @@
 
 Manage EZGH Cloud infrastructure with Terraform.
 
-This provider is under development. Build it locally using the instructions below;
-there is no published Terraform Registry release yet.
+Install the signed provider from the [EZGH registry](registry-worker/README.md).
+For a new configuration, use the full source address shown below.
+
+```hcl
+terraform {
+  required_providers {
+    ezghcloud = {
+      source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      version = "~> 0.19.0"
+    }
+  }
+}
+```
+
+Run `terraform init` or `tofu init` in the configuration directory. The
+[database example](examples/databases) uses this source. Existing workspaces
+should keep their current source address until any state migration is planned.
+For local examples that use the shorthand `ezgamehost/ezghcloud`, use the
+development override below. The shorthand resolves through the tool's default
+registry.
 
 The provider covers projects, VPCs, network gateways, NAT gateways, route tables, subnets, firewalls, SSH keys,
-instances, volumes, databases with their backups, caches with their users, and file systems with their mount targets
+instances, volumes, databases with backups, branches, read replicas, connection pooling,
+IAM users and query budgets, caches with their users, and file systems with their mount targets
 and access points, DNS zones and record sets, Web Certificates domain authorizations
 and certificates, Kubernetes clusters with their node groups, add-ons, access entries and pod
 identity associations, WAFs and their load balancer attachments, CDN distributions, plus IAM bots, groups, policies, memberships, policy
@@ -82,8 +101,14 @@ TF_ACC=1 go test -race -timeout 7m ./...
 go tool tfplugindocs generate --provider-name ezghcloud
 ```
 
-Default tests and acceptance fixtures create no real cloud resources. The only live test, `TestLiveDatabaseLifecycle`,
+Default tests and acceptance fixtures create no real cloud resources. The live test, `TestLiveDatabaseLifecycle`,
 passed against production on 2026-11-03 (create, resize 20 to 30 GiB, destroy; 244 s). Do not point fixture tests at a live endpoint.
+
+On 2026-12-17, OpenTofu 1.13.2 installed the signed 0.19.0 release from the
+EZGH registry and validated the database example. A separate check with the
+same binary read a disposable branch and its pooled parent, created an IAM
+user, updated and cleared its query budget, and removed the user. Each apply
+left a clean plan.
 
 ## Releases
 
@@ -94,7 +119,8 @@ runs create the version tag from main after verification. Published versions are
 immutable; prereleases do not replace the latest stable version.
 
 Repository signing secrets are configured. The public key is in
-[keys/release-signing.asc](keys/release-signing.asc). Terraform Registry onboarding
+[keys/release-signing.asc](keys/release-signing.asc). The EZGH registry serves
+signed GitHub releases. Public Terraform Registry onboarding
 requires adding that key and registering the provider once; subsequent GitHub
 releases are picked up by the Registry webhook. See [releasing](docs/releasing.md)
 for release commands, verification, and onboarding. Private signing material is
