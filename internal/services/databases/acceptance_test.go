@@ -182,6 +182,10 @@ func (f *fixture) child(w http.ResponseWriter, method string, parts []string, bo
 		obj = map[string]any{"database": parts[6], "name": name, "managed": true, "status": "available", "failure": nil, "observedAt": "2026-11-03T10:00:00.000Z", "createdAt": "2026-11-03T10:00:00.000Z"}
 		if collection == "users" {
 			obj["preset"], obj["logicalDatabase"], obj["secret"] = body["preset"], body["logicalDatabase"], "sec_222222222222"
+			if body["authentication"] == "iam" {
+				obj["authentication"], obj["secret"] = "iam", nil
+			}
+			obj["queryBudget"], obj["poolSettings"] = body["queryBudget"], body["poolSettings"]
 		}
 		f.objects[key] = obj
 		accepted("create-"+name, parts[6]+"/"+key)
@@ -195,9 +199,21 @@ func (f *fixture) child(w http.ResponseWriter, method string, parts []string, bo
 		w.WriteHeader(500)
 		send(map[string]any{"error": map[string]any{"code": "internal", "message": "PATCH failed"}})
 	case method == "PATCH":
-		obj["preset"], obj["failure"] = body["preset"], nil
+		if preset, ok := body["preset"]; ok {
+			obj["preset"], obj["failure"], obj["status"] = preset, nil, "available"
+		}
+		for _, key := range []string{"queryBudget", "poolSettings"} {
+			if v, ok := body[key]; ok {
+				obj[key] = v
+			}
+		}
 		accepted("modify-"+name, parts[6]+"/"+key)
 	case method == "POST" && parts[len(parts)-1] == "rotate-password":
+		if obj["authentication"] == "iam" {
+			w.WriteHeader(409)
+			send(map[string]any{"error": map[string]any{"code": "iam_password_disabled", "message": "IAM has no password"}})
+			return
+		}
 		if ld, _ := f.objects["logical-databases/"+obj["logicalDatabase"].(string)]; ld != nil && ld["status"] != "available" {
 			w.WriteHeader(409)
 			send(map[string]any{"error": map[string]any{"code": "logical_database_not_available", "message": "The logical database " + obj["logicalDatabase"].(string) + " is " + ld["status"].(string)}})
@@ -671,4 +687,61 @@ data "ezghcloud_database_read_replica" "report" {
 			{Config: strings.Replace(update, "dbi_abcdefabcdef", "dbi_555555555555", 1), ExpectError: regexp.MustCompile("database_id can't change")},
 			{Config: strings.Replace(update, "dedicated = true", "region = \"us-east-1\"", 1), ExpectError: regexp.MustCompile("region can't change")},
 		}})
+}
+
+func TestAccDatabaseUserPolicies(t *testing.T) {
+	f := newFixture(t)
+	const addr = "ezghcloud_database_user.app"
+	config := func(extra string) string {
+		return f.provider() + `
+resource "ezghcloud_database_user" "app" {
+ project_id = "prj_test"
+ database_id = "dbi_123456789abc"
+ name = "app"
+ logical_database = "shop"
+ preset = "readOnly"
+ ` + extra + `
+}
+`
+	}
+	const pw = `
+ query_budget_mode = "observe"
+ statement_timeout_ms = 1200
+ max_connections = 8
+ pool_size = 4
+ max_pool_clients = 22`
+	const iam = `
+ authentication = "iam"
+ query_budget_mode = "enforce"
+ max_connections = 2`
+	change := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate)}}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config("query_budget_mode = \"observe\""), ExpectError: regexp.MustCompile("Missing query budget limit")},
+		{Config: config("max_connections = 0"), ExpectError: regexp.MustCompile("Invalid connection limit")},
+		{Config: config("pool_size = 21"), ExpectError: regexp.MustCompile("Invalid pool size")},
+		{Config: config(iam + "\n pool_size=1"), ExpectError: regexp.MustCompile("Pool settings require password authentication")},
+		{Config: config(pw), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "pool_size", "4"),
+			resource.TestCheckResourceAttr(addr, "max_pool_clients", "22"),
+			resource.TestCheckResourceAttr(addr, "query_budget_mode", "observe"),
+			resource.TestCheckResourceAttr(addr, "authentication", "password"),
+			resource.TestCheckResourceAttr(addr, "statement_timeout_ms", "1200"))},
+		{ResourceName: addr, ImportState: true, ImportStateId: "org_test/prj_test/dbi_123456789abc/app", ImportStateVerify: true},
+		{PreConfig: func() {
+			f.mu.Lock()
+			f.objects["users/app"]["failure"] = map[string]any{"code": "rotation_failed", "message": "Rotation failed"}
+			f.mu.Unlock()
+		}, Config: config("pool_size = 2"), ConfigPlanChecks: change, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "failure_code", "rotation_failed"),
+			resource.TestCheckResourceAttr(addr, "pool_size", "2"), resource.TestCheckNoResourceAttr(addr, "query_budget_mode"), resource.TestCheckNoResourceAttr(addr, "max_pool_clients"))},
+		{Config: config(""), ConfigPlanChecks: change, Check: resource.TestCheckNoResourceAttr(addr, "pool_size")},
+		{Config: config(iam), ExpectError: regexp.MustCompile("Authentication is immutable")},
+		{Config: config(""), Destroy: true},
+		{Config: config(iam), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "authentication", "iam"), resource.TestCheckNoResourceAttr(addr, "secret_id"), resource.TestCheckResourceAttr(addr, "max_connections", "2"))},
+		{ResourceName: addr, ImportState: true, ImportStateId: "org_test/prj_test/dbi_123456789abc/app", ImportStateVerify: true},
+		{PreConfig: func() { f.mu.Lock(); f.objects["users/app"]["status"] = "missing"; f.mu.Unlock() }, Config: config(iam), ConfigPlanChecks: change,
+			Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(addr, "status", "available"), resource.TestCheckNoResourceAttr(addr, "secret_id"))},
+		{Config: config("authentication = \"iam\""), ConfigPlanChecks: change, Check: resource.TestCheckNoResourceAttr(addr, "query_budget_mode")},
+	}})
 }

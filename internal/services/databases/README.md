@@ -31,19 +31,21 @@ resource in state.
 | Backup destroy | `DELETE` answers with the backup deleting; it has left the project's lists |
 
 | Logical database and user `project_id`, `database_id`, `name`; user `logical_database` | Replace the object. Replacing a logical database drops its data |
-| User `preset` | One `PATCH` in place, so the user and its password stay |
-| User `secret_id` | The Secret holding `username`, `password`, `host`, `port`, `database`, `engine` and `uri`. State never holds the password, and no attribute is sensitive |
-| Logical database and user `status` `missing` | Absent from the engine's latest report (dropped in SQL). The plan shows `status` going to `available`, an in-place update: a user's rotates its password, which creates it again with its preset; a logical database's creates it again. Right after an operation succeeds, `missing` reads as `available`, since the report can trail it |
-| Logical database and user `failure_code`, `failure_message` | The API's `failure`: why a create failed, or why the engine refused a user's drop. Null otherwise. An update plans them null, since every operation that succeeds clears them |
+| User `authentication` | Use `password` (default) or `iam`. A different authentication method needs a new user. IAM logins require a managed logical database and the `readOnly` or `readWrite` preset. |
+| User `preset` | One `PATCH` in place. A grant change ends active IAM sessions. |
+| User `query_budget_mode`, `statement_timeout_ms`, `max_connections` | Use `observe` or `enforce` with at least one limit. A change replaces the budget. Removing all three clears it. New PostgreSQL and MariaDB sessions can override the timeout default. Percona Server only observes duration. Connection limits apply per server, including idle pooled backends. |
+| User `pool_size`, `max_pool_clients` | Set either or both for a PostgreSQL password user. The first sets backends per logical database and the second caps clients across the login. Removing both restores defaults. |
+| User `secret_id` | Null for IAM. For password users this is the Secret holding `username`, `password`, `host`, `port`, `database`, `engine` and `uri`. State never holds the password, and no attribute is sensitive |
+| Logical database and user `status` `missing` | Absent from the engine's latest report (dropped in SQL). The plan shows `status` going to `available`, an in-place update: a password user rotates its password, an IAM user reapplies its preset and a logical database is created again. Right after an operation succeeds, `missing` reads as `available`, since the report can trail it |
+| Logical database and user `failure_code`, `failure_message` | The API's `failure`: why a create failed, or why the engine refused a user's drop. Null otherwise. A grant change clears them on success. A policy change alone preserves prior credential failures |
 | Logical database and user `status` `failed` | A create that failed (a name made in SQL meanwhile, say). The plan replaces it: the API deletes a failed row at once, and the create runs again, showing the API's refusal if there is one |
-| User with `secret_id` null and a `failure_code` | A drop the engine refused (the user is a view's or routine's definer): it stays `available` with its preset and no Secret. The plan is an in-place update with `secret_id` unknown, which rotates it for a new Secret. A destroy retries the drop |
+| Password user with `secret_id` null and a `failure_code` | A drop the engine refused (the user is a view's or routine's definer): it stays `available` with its preset and no Secret. The plan is an in-place update with `secret_id` unknown, which rotates it for a new Secret. A destroy retries the drop |
 | Logical database and user read | A `404`, a row that's `deleting`, or a name made only in SQL removes it from state |
 | Logical database and user import | `organization_id/project_id/dbi_…/name`. A name made in SQL is refused: only objects created through EZGH can be imported |
 
-Checked against databases-api's OpenAPI overlay (databases-stack `dc60949`) on 2026-11-03: the
+The database workflows branch adds IAM, pool settings and budgets to the existing
 routes, request bodies (`LogicalDatabaseCreate`, `DatabaseUserCreate`, `DatabaseUserUpdate`; rotate
-takes no body), the `LogicalDatabase` and `DatabaseUser` fields and their nullability, and `202` with
-an operation and `Location` on every change. A create of a managed logical database that reads
+takes no body), the `LogicalDatabase` and `DatabaseUser` fields and their nullability. Every change returns `202` with an operation and `Location`. A create of a managed logical database that reads
 `missing` is accepted and makes it again; refusals (`409 already_exists`, `user_failed`,
 `database_busy`, `logical_database_not_available`, `quota_exceeded`, …) show the API's message.
 

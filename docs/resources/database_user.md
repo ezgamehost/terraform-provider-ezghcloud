@@ -3,12 +3,12 @@
 page_title: "ezghcloud_database_user Resource - ezghcloud"
 subcategory: ""
 description: |-
-  A user of a database with one preset on one logical database. Its password is generated and kept in a Secret in the project. Destroying it deletes the user and its Secret; tables it created stay.
+  A user of a database with one preset on one logical database. Password users have a generated Secret. IAM users sign in without a password or Secret. Destroying the resource removes the user and its Secret if present. Tables it created stay.
 ---
 
 # ezghcloud_database_user (Resource)
 
-A user of a database with one preset on one logical database. Its password is generated and kept in a Secret in the project. Destroying it deletes the user and its Secret; tables it created stay.
+A user of a database with one preset on one logical database. Password users have a generated Secret. IAM users sign in without a password or Secret. Destroying the resource removes the user and its Secret if present. Tables it created stay.
 
 
 
@@ -23,13 +23,22 @@ A user of a database with one preset on one logical database. Its password is ge
 - `preset` (String) readOnly, readWrite or owner. Changes in place.
 - `project_id` (String) Project of the database. Changing it replaces the user.
 
+### Optional
+
+- `authentication` (String) Immutable authentication method. Use password (default) for a generated Secret or iam for short-lived query sessions. IAM requires readOnly or readWrite on a managed logical database.
+- `max_connections` (Number) Engine login sessions per server, including idle and pooled backends, from 1 to 100000.
+- `max_pool_clients` (Number) Pooled clients across all logical databases for a PostgreSQL password user, from 1 to 500. Remove both pool fields to restore the defaults.
+- `pool_size` (Number) Backend connections per logical database for a PostgreSQL password user, from 1 to 20. Subject to the database and per-user connection limits. Applies when pooling is enabled.
+- `query_budget_mode` (String) Use observe for sampled activity or enforce for native limits on new sessions. Set statement_timeout_ms, max_connections or both. Remove all three fields to clear a budget.
+- `statement_timeout_ms` (Number) Statement duration in milliseconds, from 1 to 86400000. On PostgreSQL and MariaDB the enforced default can be overridden by the client. Percona Server supports observation only.
+
 ### Read-Only
 
 - `failure_code` (String) Why the user's last operation failed, as a code; null when it didn't.
 - `failure_message` (String) Why the user's last operation failed; null when it didn't.
 - `id` (String) database_id/name.
 - `organization_id` (String) Organization managed by the configured provider.
-- `secret_id` (String) The Secret (sec_) holding the user's username, password, host, port, database, engine and connection uri. Null after a drop the engine refused, until the next apply rotates the user for a new one. Terraform state never holds the password.
+- `secret_id` (String) The Secret (sec_) holding the user's username, password, host, port, database, engine and connection uri. Null for IAM users. For password users this is also null after a refused drop until the next apply rotates the password. Terraform state never holds the password.
 - `status` (String) What the user is doing: creating, available, missing (absent from the engine, for example dropped in SQL; the next apply makes it again), failed (the next apply replaces it), and others while it changes.
 
 ## Import

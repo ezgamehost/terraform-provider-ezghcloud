@@ -30,6 +30,9 @@ type childFields struct {
 	FailureMessage types.String `tfsdk:"failure_message"`
 }
 type childView struct {
+	Authentication                  *string
+	QueryBudget                     *budgetView
+	PoolSettings                    *poolView
 	Database, Name                  string
 	Managed                         bool
 	Status                          *string
