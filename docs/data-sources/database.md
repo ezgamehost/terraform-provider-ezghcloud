@@ -26,18 +26,27 @@ Read an existing EZGH Cloud database by its ID.
 - `allowed_source_cidrs` (List of String) 1 to 20 IPv4 CIDRs allowed to connect. Left out, the VPC's ranges.
 - `backup_retention_days` (Number) Days automated backups are kept, 1 to 35.
 - `backup_window_utc` (String) Daily backup window, HH:MM-HH:MM UTC, at least 30 minutes.
+- `branch_database_id` (String) Parent database ID (dbi_) for an independent, billable branch. Omit all source_* restore settings when branching. The parent is immutable.
+- `branch_expires_at` (String) Automatic deletion deadline as an RFC 3339 instant, null when no expiration was requested.
+- `branch_mode` (String) Copy mode for the branch. Choose schema (default), full or masked. Immutable.
+- `branch_source_time` (String) The resolved restorable time of the parent, null for ordinary databases.
 - `deletion_protection` (Boolean) While true, the database can't be destroyed.
 - `description` (String) Optional description; null clears it.
 - `endpoint_hostname` (String) The endpoint's DNS name; null until it resolves.
 - `endpoint_port` (Number) The endpoint's port.
-- `engine` (String) postgresql, percona or mariadb. Required unless restoring, where the source fixes it. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
-- `engine_version` (String) Engine major version. Required unless restoring, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version.
+- `engine` (String) postgresql, percona or mariadb. Required unless restoring or branching, where the source fixes it. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
+- `engine_version` (String) Engine major version. Required unless restoring or branching, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version.
 - `instance_type` (String) A gp-1 or gs-1 instance type. Changes in place. After a blue/green switchover to a new instance type, set it to that type.
 - `log_exports` (Set of String) Engine logs sent to Observability: error, slow and audit.
 - `maintenance_window_utc` (String) Weekly maintenance window, ddd:HH:MM-ddd:HH:MM UTC, at least 30 minutes.
 - `name` (String) Database name.
 - `organization_id` (String) Organization managed by the configured provider.
 - `parameters` (Map of String) Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back.
+- `pooled_endpoint_hostname` (String) Hostname for transaction pooling, null while unavailable.
+- `pooled_endpoint_port` (Number) Port for transaction pooling, null while unavailable.
+- `pooling_enabled` (Boolean) Enable transaction pooling for PostgreSQL. Defaults to false at creation. For branches and restores with an inherited engine, the API checks compatibility at apply.
+- `reader_endpoint_hostname` (String) Hostname for shared read traffic, null while unavailable.
+- `reader_endpoint_port` (Number) Port for shared read traffic, null while unavailable.
 - `resource_name` (String) IAM resource name.
 - `status` (String) What the database is doing.
 - `storage_iops` (Number) Provisioned storage IOPS. Changes in place.

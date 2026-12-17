@@ -72,11 +72,29 @@ func (f *fixture) serve(t *testing.T) func(http.ResponseWriter, *http.Request) {
 			send(map[string]any{"id": last, "status": "succeeded"})
 		case len(parts) == 5 && parts[3] == "projects":
 			send(map[string]any{"id": "project"})
+		case len(parts) >= 6 && parts[5] == "read-replicas":
+			f.replica(t, w, r, last, body, send, accepted)
 		case r.Method == "POST" && last == "databases":
+			if body["poolingEnabled"] == false {
+				t.Error("an explicit false on create must work with an older service")
+			}
 			obj := map[string]any{"slug": "dbi_123456789abc", "resourceName": "ezgh:databases:us-west-1:org_test:prj_test/dbi_123456789abc", "vpc": "vpc_123456789abc", "adminSecret": "sec_123456789abc", "status": "available",
 				"endpoint": map[string]any{"hostname": "db-123456789abc.us-west-1.ezghcompute.com", "port": 5432}, "description": nil, "allowedSourceCidrs": []any{"10.0.0.0/16"},
 				"storage": map[string]any{"volumeType": "gp1", "iops": 3000, "throughputMBps": 125}, "backup": map[string]any{"retentionDays": 7, "windowUtc": "03:00-03:30"}, "maintenance": map[string]any{"windowUtc": "sun:04:00-sun:04:30"}}
 			for k, v := range body {
+				if k == "branch" {
+					b := v.(map[string]any)
+					if _, ok := body["source"]; ok || b["mode"] != "masked" || b["database"] != "dbi_abcdefabcdef" || b["expiresInSeconds"] != float64(7200) || b["time"] != "2026-11-02T10:00:00Z" {
+						t.Error("unexpected branch create options")
+					}
+					masks, ok := b["masks"].([]any)
+					if !ok || len(masks) != 1 || masks[0].(map[string]any)["logicalDatabase"] != "shop" || masks[0].(map[string]any)["schema"] != "public" || masks[0].(map[string]any)["method"] != "redact" {
+						t.Error("missing mask target")
+					}
+					obj["engine"], obj["engineVersion"] = "postgresql", "18"
+					obj["branch"] = map[string]any{"database": b["database"], "mode": b["mode"], "time": "2026-11-02T10:00:00.000Z", "expiresAt": "2026-11-02T12:00:00.000Z"}
+					continue
+				}
 				if k == "source" { // the source fixes the engine
 					obj["engine"], obj["engineVersion"] = "postgresql", "18"
 					continue
@@ -93,6 +111,7 @@ func (f *fixture) serve(t *testing.T) func(http.ResponseWriter, *http.Request) {
 			}
 			params["shared_buffers"] = "128MB" // a default the API adds
 			obj["parameters"] = params
+			poolFixture(obj)
 			f.objects["dbi_123456789abc"] = obj
 			accepted("create-db", "dbi_123456789abc")
 		case r.Method == "POST" && last == "backups":
@@ -112,6 +131,14 @@ func (f *fixture) serve(t *testing.T) func(http.ResponseWriter, *http.Request) {
 			}
 			if body["description"] == "" {
 				obj["description"] = nil // the API shows an empty description as null
+			}
+			if _, ok := body["branch"]; ok {
+				t.Error("branch was sent during update")
+			}
+			poolFixture(obj)
+			if body["name"] == "preview-updated" {
+				// Endpoint availability may change independently during apply.
+				obj["readerEndpoint"], obj["pooledEndpoint"] = nil, nil
 			}
 			accepted("modify", last)
 		case f.objects[last] != nil && r.Method == "DELETE":
@@ -207,6 +234,7 @@ resource "ezghcloud_database" "orders" {
  description = ""
  engine = "postgresql"
  engine_version = %[3]q
+ pooling_enabled = false
  instance_type = %[1]q
  storage_size_gib = %[2]d
  subnet_id = "sbn_123456789abc"
@@ -488,5 +516,159 @@ resource "ezghcloud_database_logical_database" "again" {
 				f.mu.Unlock()
 			}, ResourceName: "ezghcloud_database_user.app", ImportState: true, ImportStateId: "org_test/prj_test/dbi_123456789abc/handmade", ExpectError: regexp.MustCompile(`Only users created through EZGH can be imported`)},
 			{Config: config("admin"), ExpectError: regexp.MustCompile(`readOnly, readWrite or owner`)},
+		}})
+}
+
+func poolFixture(obj map[string]any) {
+	if _, ok := obj["poolingEnabled"]; !ok {
+		return
+	} // older response
+	obj["pooledEndpoint"] = nil
+	if obj["poolingEnabled"] == true {
+		obj["pooledEndpoint"] = map[string]any{"hostname": "pool.example.test", "port": 6432}
+	}
+	obj["readerEndpoint"] = map[string]any{"hostname": "read.example.test", "port": 5432}
+}
+
+func TestAccDatabaseBranchAndPool(t *testing.T) {
+	f := newFixture(t)
+	config := func(pool bool) string {
+		return f.provider() + fmt.Sprintf(`
+resource "ezghcloud_database" "copy" {
+ project_id = "prj_test"
+ name = "preview"
+ instance_type = "gs-1.large"
+ storage_size_gib = 20
+ subnet_id = "sbn_123456789abc"
+ branch_database_id = "dbi_abcdefabcdef"
+ branch_mode = "masked"
+ branch_time = "2026-11-02T10:00:00Z"
+ branch_masks = { "shop.public.people.email" = "redact" }
+ branch_expires_in_seconds = 7200
+ final_backup_on_destroy = false
+ pooling_enabled = %t
+}
+data "ezghcloud_database" "copy" {
+ project_id = "prj_test"
+ id = ezghcloud_database.copy.id
+}
+`, pool)
+	}
+	const name = "ezghcloud_database.copy"
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config(true), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(name, "branch_mode", "masked"),
+			resource.TestCheckResourceAttr(name, "branch_source_time", "2026-11-02T10:00:00.000Z"),
+			resource.TestCheckResourceAttr(name, "branch_expires_at", "2026-11-02T12:00:00.000Z"),
+			resource.TestCheckResourceAttr("data."+name, "branch_database_id", "dbi_abcdefabcdef"),
+			resource.TestCheckResourceAttr("data."+name, "reader_endpoint_hostname", "read.example.test"),
+			resource.TestCheckResourceAttr(name, "pooled_endpoint_port", "6432"))},
+		{ResourceName: name, ImportState: true, ImportStateId: "org_test/prj_test/dbi_123456789abc", ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"operation_id", "branch_masks", "branch_time", "branch_expires_in_seconds", "final_backup_on_destroy"}},
+		{Config: strings.Replace(config(true), " pooling_enabled = true", "", 1),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			Check:            resource.TestCheckResourceAttr(name, "pooling_enabled", "true")},
+		{Config: strings.Replace(config(true), "preview", "preview-updated", 1),
+			Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckNoResourceAttr(name, "reader_endpoint_hostname"), resource.TestCheckNoResourceAttr(name, "pooled_endpoint_port"))},
+		{Config: config(false), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)}},
+			Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(name, "pooling_enabled", "false"), resource.TestCheckNoResourceAttr(name, "pooled_endpoint_port"))},
+		{Config: strings.Replace(config(false), "7200", "9600", 1), ExpectError: regexp.MustCompile("Branch settings are immutable")},
+		{Config: strings.Replace(config(false), "redact", "null", 1), ExpectError: regexp.MustCompile("Branch settings are immutable")},
+		{Config: strings.Replace(config(false), "dbi_abcdefabcdef", "dbi_aaaaaaaaaaaa", 1), ExpectError: regexp.MustCompile("Branch settings are immutable")},
+		{Config: strings.Replace(config(false), " pooling_enabled", " deletion_protection = true\n pooling_enabled", 1), ExpectError: regexp.MustCompile("Branch has an expiration")},
+	}})
+}
+
+func (f *fixture) replica(t *testing.T, w http.ResponseWriter, r *http.Request, last string, body map[string]any, send func(any), accepted func(string, string)) {
+	const id = "dbr_123456789abc"
+	obj := f.objects[id]
+	if last == "read-replicas" && r.Method == "POST" {
+		if body["database"] != "dbi_abcdefabcdef" || body["maxLagBytes"] != "16777216" || body["dedicated"] != false || body["instanceType"] != "gs-1.large" || body["region"] != nil {
+			t.Errorf("invalid replica creation body %v", body)
+		}
+		obj = map[string]any{
+			"slug": id, "resourceName": "ezgh:databases:us-west-1:org_test:prj_test/" + id, "region": "us-west-1", "status": "available",
+			"storage": map[string]any{"volumeType": "gp1", "sizeGiB": 30, "iops": 3000, "throughputMBps": 125},
+			"engine":  "postgresql", "engineVersion": "18", "lastReportedAt": "2026-12-16T15:00:00.000Z", "lagBytes": "42",
+			"endpoint":  map[string]any{"hostname": "report.example.test", "port": 5432},
+			"createdAt": "2026-12-16T12:30:00.000Z", "updatedAt": "2026-12-16T12:30:00.000Z",
+		}
+		for k, v := range body {
+			obj[k] = v
+		}
+		f.objects[id] = obj
+		accepted("create-replica", id)
+		return
+	}
+	if obj == nil || last != id {
+		w.WriteHeader(404)
+		send(map[string]any{"error": map[string]any{"code": "not_found", "message": "missing"}})
+		return
+	}
+	switch r.Method {
+	case "PATCH":
+		if len(body) != 4 || body["dedicated"] != true || body["maxLagBytes"] != "40000" || body["instanceType"] != "gs-1.xlarge" || body["tags"] == nil {
+			t.Errorf("expected mutable fields only, got %v", body)
+		}
+		for k, v := range body {
+			obj[k] = v
+		}
+		obj["endpoint"], obj["lagBytes"], obj["status"], obj["reason"] = nil, nil, "degraded", "lagging"
+		accepted("modify-replica", id)
+	case "GET":
+		send(obj)
+	case "DELETE":
+		delete(f.objects, id)
+		accepted("delete-replica", id)
+	default:
+		t.Errorf("unexpected replica request %s", r.Method)
+		w.WriteHeader(405)
+	}
+}
+
+func TestAccDatabaseReadReplica(t *testing.T) {
+	f := newFixture(t)
+	const name = "ezghcloud_database_read_replica.report"
+	config := f.provider() + `
+resource "ezghcloud_database_read_replica" "report" {
+ project_id = "prj_test"
+ database_id = "dbi_abcdefabcdef"
+ name = "report"
+ instance_type = "gs-1.large"
+}
+data "ezghcloud_database_read_replica" "report" {
+ project_id = "prj_test"
+ id = ezghcloud_database_read_replica.report.id
+}
+`
+	update := strings.Replace(config, `instance_type = "gs-1.large"`, `instance_type = "gs-1.xlarge"
+ dedicated = true
+ tags = { team = "analytics" }
+ max_lag_bytes = 40000`, 1)
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
+		CheckDestroy: func(_ *terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.objects) != 0 {
+				return fmt.Errorf("replica still exists")
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: config, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(name, "id", "dbr_123456789abc"),
+				resource.TestCheckResourceAttr(name, "dedicated", "false"),
+				resource.TestCheckResourceAttr(name, "region", "us-west-1"),
+				resource.TestCheckResourceAttr(name, "max_lag_bytes", "16777216"),
+				resource.TestCheckResourceAttr(name, "lag_bytes", "42"),
+				resource.TestCheckResourceAttr("data."+name, "endpoint_hostname", "report.example.test"),
+				resource.TestCheckResourceAttr("data."+name, "storage_size_gib", "30"))},
+			{ResourceName: name, ImportState: true, ImportStateId: "org_test/prj_test/dbr_123456789abc", ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+			{Config: update, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)}},
+				Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(name, "status", "degraded"), resource.TestCheckResourceAttr(name, "tags.team", "analytics"),
+					resource.TestCheckNoResourceAttr(name, "endpoint_hostname"), resource.TestCheckNoResourceAttr("data."+name, "lag_bytes"))},
+			{Config: strings.Replace(update, "40000", "1073741825", 1), ExpectError: regexp.MustCompile("Invalid replication lag")},
+			{Config: strings.Replace(update, "dbi_abcdefabcdef", "dbi_555555555555", 1), ExpectError: regexp.MustCompile("database_id can't change")},
+			{Config: strings.Replace(update, "dedicated = true", "region = \"us-east-1\"", 1), ExpectError: regexp.MustCompile("region can't change")},
 		}})
 }

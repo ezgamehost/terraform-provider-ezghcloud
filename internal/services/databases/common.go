@@ -1,5 +1,5 @@
-// Package databases implements EZGH Databases resources: databases, their manual backups, logical
-// databases and users.
+// Package databases implements EZGH Databases resources, including backups, read replicas,
+// logical databases and users.
 package databases
 
 import (
@@ -30,10 +30,12 @@ var prefixedID = regexp.MustCompile(`^[a-z]+_[a-z0-9]{12}$`)
 
 func Resources() []func() resource.Resource {
 	return []func() resource.Resource{func() resource.Resource { return &databaseResource{} }, func() resource.Resource { return &backupResource{} },
-		func() resource.Resource { return &logicalDatabaseResource{} }, func() resource.Resource { return &userResource{} }}
+		func() resource.Resource { return &logicalDatabaseResource{} }, func() resource.Resource { return &userResource{} },
+		func() resource.Resource { return &replicaResource{} }}
 }
 func DataSources() []func() datasource.DataSource {
-	return []func() datasource.DataSource{func() datasource.DataSource { return &lookup{kind: "database"} }, func() datasource.DataSource { return &lookup{kind: "database_backup"} }}
+	return []func() datasource.DataSource{func() datasource.DataSource { return &lookup{kind: "database"} }, func() datasource.DataSource { return &lookup{kind: "database_backup"} },
+		func() datasource.DataSource { return &lookup{kind: "database_read_replica"} }}
 }
 
 // operationResourceID is the slug that ends the operation target's resource name.

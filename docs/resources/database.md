@@ -3,12 +3,12 @@
 page_title: "ezghcloud_database Resource - ezghcloud"
 subcategory: ""
 description: |-
-  A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.
+  A managed PostgreSQL, Percona Server or MariaDB database with a direct endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.
 ---
 
 # ezghcloud_database (Resource)
 
-A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.
+A managed PostgreSQL, Percona Server or MariaDB database with a direct endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.
 
 
 
@@ -28,15 +28,21 @@ A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoin
 - `allowed_source_cidrs` (List of String) 1 to 20 IPv4 CIDRs allowed to connect. Left out, the VPC's ranges.
 - `backup_retention_days` (Number) Days automated backups are kept, 1 to 35.
 - `backup_window_utc` (String) Daily backup window, HH:MM-HH:MM UTC, at least 30 minutes.
+- `branch_database_id` (String) Parent database ID (dbi_) for an independent, billable branch. Omit all source_* restore settings when branching. The parent is immutable.
+- `branch_expires_in_seconds` (Number) Delete without a final backup after 300 to 2592000 seconds. Create only. Remove the resource from configuration after expiration to avoid recreation on apply.
+- `branch_masks` (Map of String, Sensitive) For a masked copy, map each database.schema.table.column on PostgreSQL or database.table.column on other engines to redact or null. Only listed columns are masked. Terraform stores the selectors in state. Create only.
+- `branch_mode` (String) Copy mode for the branch. Choose schema (default), full or masked. Immutable.
+- `branch_time` (String) Restorable whole second to copy in RFC 3339 format. If omitted, the latest restorable second is chosen once. Create only.
 - `deletion_protection` (Boolean) While true, the database can't be destroyed.
 - `description` (String) Optional description; null clears it.
-- `engine` (String) postgresql, percona or mariadb. Required unless restoring, where the source fixes it. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
-- `engine_version` (String) Engine major version. Required unless restoring, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version.
+- `engine` (String) postgresql, percona or mariadb. Required unless restoring or branching, where the source fixes it. It can't change: a replacement would destroy the database's data, so a change is refused at plan.
+- `engine_version` (String) Engine major version. Required unless restoring or branching, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version.
 - `final_backup_on_destroy` (Boolean) Take a final backup, which outlives the database, when destroying it.
 - `log_exports` (Set of String) Engine logs sent to Observability: error, slow and audit.
 - `maintenance_window_utc` (String) Weekly maintenance window, ddd:HH:MM-ddd:HH:MM UTC, at least 30 minutes.
 - `operation_timeout` (String) Maximum wait for each asynchronous operation, for example 60m.
 - `parameters` (Map of String) Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back.
+- `pooling_enabled` (Boolean) Enable transaction pooling for PostgreSQL. Defaults to false at creation. For branches and restores with an inherited engine, the API checks compatibility at apply.
 - `source_backup_id` (String) Restore this backup (dbb_) into the new database. Set it alone. Only applies at create: a later change or removal is ignored.
 - `source_database_id` (String) Restore this database (dbi_) at source_time into the new database. Only applies at create: a later change or removal is ignored.
 - `source_time` (String) Point in time to restore source_database_id at, an RFC 3339 instant. Only applies at create: a later change or removal is ignored.
@@ -49,11 +55,17 @@ A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoin
 ### Read-Only
 
 - `admin_secret_id` (String) The Secret (sec_) holding the admin username and password. Terraform state never holds the password.
+- `branch_expires_at` (String) Automatic deletion deadline as an RFC 3339 instant, null when no expiration was requested.
+- `branch_source_time` (String) The resolved restorable time of the parent, null for ordinary databases.
 - `endpoint_hostname` (String) The endpoint's DNS name; null until it resolves.
 - `endpoint_port` (Number) The endpoint's port.
 - `id` (String) Database ID (dbi_).
 - `operation_id` (String) Most recent operation initiated by this resource; unavailable on import.
 - `organization_id` (String) Organization managed by the configured provider.
+- `pooled_endpoint_hostname` (String) Hostname for transaction pooling, null while unavailable.
+- `pooled_endpoint_port` (Number) Port for transaction pooling, null while unavailable.
+- `reader_endpoint_hostname` (String) Hostname for shared read traffic, null while unavailable.
+- `reader_endpoint_port` (Number) Port for shared read traffic, null while unavailable.
 - `resource_name` (String) IAM resource name.
 - `status` (String) What the database is doing.
 - `vpc_id` (String) VPC of the subnet.

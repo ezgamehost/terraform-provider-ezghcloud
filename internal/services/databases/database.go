@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
@@ -25,45 +26,60 @@ import (
 
 // databaseFields are what the API shows; the data source reads exactly these.
 type databaseFields struct {
-	ID                    types.String `tfsdk:"id"`
-	OrganizationID        types.String `tfsdk:"organization_id"`
-	ProjectID             types.String `tfsdk:"project_id"`
-	ResourceName          types.String `tfsdk:"resource_name"`
-	Name                  types.String `tfsdk:"name"`
-	Description           types.String `tfsdk:"description"`
-	Tags                  types.Map    `tfsdk:"tags"`
-	Engine                types.String `tfsdk:"engine"`
-	EngineVersion         types.String `tfsdk:"engine_version"`
-	InstanceType          types.String `tfsdk:"instance_type"`
-	StorageVolumeType     types.String `tfsdk:"storage_volume_type"`
-	StorageSizeGiB        types.Int64  `tfsdk:"storage_size_gib"`
-	StorageIOPS           types.Int64  `tfsdk:"storage_iops"`
-	StorageThroughputMBps types.Int64  `tfsdk:"storage_throughput_mbps"`
-	StorageMaxSizeGiB     types.Int64  `tfsdk:"storage_max_size_gib"`
-	VPCID                 types.String `tfsdk:"vpc_id"`
-	SubnetID              types.String `tfsdk:"subnet_id"`
-	AllowedSourceCIDRs    types.List   `tfsdk:"allowed_source_cidrs"`
-	EndpointHostname      types.String `tfsdk:"endpoint_hostname"`
-	EndpointPort          types.Int64  `tfsdk:"endpoint_port"`
-	AdminSecretID         types.String `tfsdk:"admin_secret_id"`
-	BackupRetentionDays   types.Int64  `tfsdk:"backup_retention_days"`
-	BackupWindowUTC       types.String `tfsdk:"backup_window_utc"`
-	MaintenanceWindowUTC  types.String `tfsdk:"maintenance_window_utc"`
-	Parameters            types.Map    `tfsdk:"parameters"`
-	LogExports            types.Set    `tfsdk:"log_exports"`
-	DeletionProtection    types.Bool   `tfsdk:"deletion_protection"`
-	Status                types.String `tfsdk:"status"`
+	PoolingEnabled         types.Bool   `tfsdk:"pooling_enabled"`
+	PooledEndpointHostname types.String `tfsdk:"pooled_endpoint_hostname"`
+	PooledEndpointPort     types.Int64  `tfsdk:"pooled_endpoint_port"`
+	ReaderEndpointHostname types.String `tfsdk:"reader_endpoint_hostname"`
+	ReaderEndpointPort     types.Int64  `tfsdk:"reader_endpoint_port"`
+	BranchDatabaseID       types.String `tfsdk:"branch_database_id"`
+	BranchMode             types.String `tfsdk:"branch_mode"`
+	BranchSourceTime       types.String `tfsdk:"branch_source_time"`
+	BranchExpiresAt        types.String `tfsdk:"branch_expires_at"`
+	ID                     types.String `tfsdk:"id"`
+	OrganizationID         types.String `tfsdk:"organization_id"`
+	ProjectID              types.String `tfsdk:"project_id"`
+	ResourceName           types.String `tfsdk:"resource_name"`
+	Name                   types.String `tfsdk:"name"`
+	Description            types.String `tfsdk:"description"`
+	Tags                   types.Map    `tfsdk:"tags"`
+	Engine                 types.String `tfsdk:"engine"`
+	EngineVersion          types.String `tfsdk:"engine_version"`
+	InstanceType           types.String `tfsdk:"instance_type"`
+	StorageVolumeType      types.String `tfsdk:"storage_volume_type"`
+	StorageSizeGiB         types.Int64  `tfsdk:"storage_size_gib"`
+	StorageIOPS            types.Int64  `tfsdk:"storage_iops"`
+	StorageThroughputMBps  types.Int64  `tfsdk:"storage_throughput_mbps"`
+	StorageMaxSizeGiB      types.Int64  `tfsdk:"storage_max_size_gib"`
+	VPCID                  types.String `tfsdk:"vpc_id"`
+	SubnetID               types.String `tfsdk:"subnet_id"`
+	AllowedSourceCIDRs     types.List   `tfsdk:"allowed_source_cidrs"`
+	EndpointHostname       types.String `tfsdk:"endpoint_hostname"`
+	EndpointPort           types.Int64  `tfsdk:"endpoint_port"`
+	AdminSecretID          types.String `tfsdk:"admin_secret_id"`
+	BackupRetentionDays    types.Int64  `tfsdk:"backup_retention_days"`
+	BackupWindowUTC        types.String `tfsdk:"backup_window_utc"`
+	MaintenanceWindowUTC   types.String `tfsdk:"maintenance_window_utc"`
+	Parameters             types.Map    `tfsdk:"parameters"`
+	LogExports             types.Set    `tfsdk:"log_exports"`
+	DeletionProtection     types.Bool   `tfsdk:"deletion_protection"`
+	Status                 types.String `tfsdk:"status"`
 }
 type databaseModel struct {
 	databaseFields
-	SourceBackupID       types.String `tfsdk:"source_backup_id"`
-	SourceDatabaseID     types.String `tfsdk:"source_database_id"`
-	SourceTime           types.String `tfsdk:"source_time"`
-	OperationID          types.String `tfsdk:"operation_id"`
-	OperationTimeout     types.String `tfsdk:"operation_timeout"`
-	FinalBackupOnDestroy types.Bool   `tfsdk:"final_backup_on_destroy"`
+	BranchTime             types.String `tfsdk:"branch_time"`
+	BranchMasks            types.Map    `tfsdk:"branch_masks"`
+	BranchExpiresInSeconds types.Int64  `tfsdk:"branch_expires_in_seconds"`
+	SourceBackupID         types.String `tfsdk:"source_backup_id"`
+	SourceDatabaseID       types.String `tfsdk:"source_database_id"`
+	SourceTime             types.String `tfsdk:"source_time"`
+	OperationID            types.String `tfsdk:"operation_id"`
+	OperationTimeout       types.String `tfsdk:"operation_timeout"`
+	FinalBackupOnDestroy   types.Bool   `tfsdk:"final_backup_on_destroy"`
 }
 type databaseView struct {
+	Branch                                                                                          *branchView
+	PoolingEnabled                                                                                  bool
+	PooledEndpoint, ReaderEndpoint                                                                  *endpointView
 	Slug, ResourceName, Name, Engine, EngineVersion, InstanceType, VPC, Subnet, AdminSecret, Status string
 	Description                                                                                     *string
 	Tags, Parameters                                                                                map[string]string
@@ -115,41 +131,53 @@ func (*databaseResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		// Set once: a later change or removal must never replace (destroy) a restored database.
 		return schema.StringAttribute{Optional: true, Description: d + " Only applies at create: a later change or removal is ignored."}
 	}
-	resp.Schema = schema.Schema{Description: "A managed PostgreSQL, Percona Server or MariaDB database, reached at one endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.", Attributes: map[string]schema.Attribute{
-		"id":                      computed("Database ID (dbi_)."),
-		"organization_id":         computed("Organization managed by the configured provider."),
-		"project_id":              schema.StringAttribute{Required: true, Description: "Project identifier. It can't change: " + noReplace},
-		"resource_name":           computed("IAM resource name."),
-		"name":                    schema.StringAttribute{Required: true, Description: "Database name."},
-		"description":             schema.StringAttribute{Optional: true, Description: "Optional description; null clears it."},
-		"tags":                    schema.MapAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{})), Description: "Resource tags."},
-		"engine":                  schema.StringAttribute{Optional: true, Computed: true, Description: "postgresql, percona or mariadb. Required unless restoring, where the source fixes it. It can't change: " + noReplace, PlanModifiers: keepString},
-		"engine_version":          optional("Engine major version. Required unless restoring, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version."),
-		"instance_type":           schema.StringAttribute{Required: true, Description: "A gp-1 or gs-1 instance type. Changes in place. After a blue/green switchover to a new instance type, set it to that type."},
-		"storage_volume_type":     optional("Storage volume type, gp1. It can't change: " + noReplace),
-		"storage_size_gib":        schema.Int64Attribute{Required: true, Description: "Storage size in GiB. Grows in place. It's a floor: a value below the database's size (for example after automatic growth) is a warning and changes nothing."},
-		"storage_max_size_gib":    schema.Int64Attribute{Optional: true, Description: "Grow storage automatically up to this many GiB. Unset turns automatic growth off."},
-		"storage_iops":            optionalInt("Provisioned storage IOPS. Changes in place."),
-		"storage_throughput_mbps": optionalInt("Provisioned storage throughput in MB/s. Changes in place."),
-		"vpc_id":                  computed("VPC of the subnet."),
-		"subnet_id":               schema.StringAttribute{Required: true, Description: "Subnet (sbn_) the endpoint lives in. It can't change: " + noReplace},
-		"allowed_source_cidrs":    schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Description: "1 to 20 IPv4 CIDRs allowed to connect. Left out, the VPC's ranges.", PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
-		"endpoint_hostname":       computed("The endpoint's DNS name; null until it resolves."),
-		"endpoint_port":           schema.Int64Attribute{Computed: true, Description: "The endpoint's port.", PlanModifiers: keepInt},
-		"admin_secret_id":         computed("The Secret (sec_) holding the admin username and password. Terraform state never holds the password."),
-		"backup_retention_days":   optionalInt("Days automated backups are kept, 1 to 35."),
-		"backup_window_utc":       optional("Daily backup window, HH:MM-HH:MM UTC, at least 30 minutes."),
-		"maintenance_window_utc":  optional("Weekly maintenance window, ddd:HH:MM-ddd:HH:MM UTC, at least 30 minutes."),
-		"parameters":              schema.MapAttribute{Optional: true, ElementType: types.StringType, Description: "Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back."},
-		"log_exports":             schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})), Description: "Engine logs sent to Observability: error, slow and audit."},
-		"deletion_protection":     schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "While true, the database can't be destroyed."},
-		"status":                  schema.StringAttribute{Computed: true, Description: "What the database is doing."},
-		"source_backup_id":        source("Restore this backup (dbb_) into the new database. Set it alone."),
-		"source_database_id":      source("Restore this database (dbi_) at source_time into the new database."),
-		"source_time":             source("Point in time to restore source_database_id at, an RFC 3339 instant."),
-		"operation_id":            schema.StringAttribute{Computed: true, Description: "Most recent operation initiated by this resource; unavailable on import."},
-		"operation_timeout":       schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for each asynchronous operation, for example 60m."},
-		"final_backup_on_destroy": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "Take a final backup, which outlives the database, when destroying it."},
+	resp.Schema = schema.Schema{Description: "A managed PostgreSQL, Percona Server or MariaDB database with a direct endpoint. Destroying it takes a final backup unless final_backup_on_destroy is false.", Attributes: map[string]schema.Attribute{
+		"id":                        computed("Database ID (dbi_)."),
+		"organization_id":           computed("Organization managed by the configured provider."),
+		"project_id":                schema.StringAttribute{Required: true, Description: "Project identifier. It can't change: " + noReplace},
+		"resource_name":             computed("IAM resource name."),
+		"name":                      schema.StringAttribute{Required: true, Description: "Database name."},
+		"description":               schema.StringAttribute{Optional: true, Description: "Optional description; null clears it."},
+		"tags":                      schema.MapAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{})), Description: "Resource tags."},
+		"engine":                    schema.StringAttribute{Optional: true, Computed: true, Description: "postgresql, percona or mariadb. Required unless restoring or branching, where the source fixes it. It can't change: " + noReplace, PlanModifiers: keepString},
+		"engine_version":            optional("Engine major version. Required unless restoring or branching, where the source fixes it. It can't change here, because a replacement would destroy data: major upgrades go through a blue/green deployment, after which set it to the new version."),
+		"instance_type":             schema.StringAttribute{Required: true, Description: "A gp-1 or gs-1 instance type. Changes in place. After a blue/green switchover to a new instance type, set it to that type."},
+		"storage_volume_type":       optional("Storage volume type, gp1. It can't change: " + noReplace),
+		"storage_size_gib":          schema.Int64Attribute{Required: true, Description: "Storage size in GiB. Grows in place. It's a floor: a value below the database's size (for example after automatic growth) is a warning and changes nothing."},
+		"storage_max_size_gib":      schema.Int64Attribute{Optional: true, Description: "Grow storage automatically up to this many GiB. Unset turns automatic growth off."},
+		"storage_iops":              optionalInt("Provisioned storage IOPS. Changes in place."),
+		"storage_throughput_mbps":   optionalInt("Provisioned storage throughput in MB/s. Changes in place."),
+		"vpc_id":                    computed("VPC of the subnet."),
+		"subnet_id":                 schema.StringAttribute{Required: true, Description: "Subnet (sbn_) the endpoint lives in. It can't change: " + noReplace},
+		"allowed_source_cidrs":      schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Description: "1 to 20 IPv4 CIDRs allowed to connect. Left out, the VPC's ranges.", PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
+		"endpoint_hostname":         computed("The endpoint's DNS name; null until it resolves."),
+		"endpoint_port":             schema.Int64Attribute{Computed: true, Description: "The endpoint's port.", PlanModifiers: keepInt},
+		"admin_secret_id":           computed("The Secret (sec_) holding the admin username and password. Terraform state never holds the password."),
+		"backup_retention_days":     optionalInt("Days automated backups are kept, 1 to 35."),
+		"backup_window_utc":         optional("Daily backup window, HH:MM-HH:MM UTC, at least 30 minutes."),
+		"maintenance_window_utc":    optional("Weekly maintenance window, ddd:HH:MM-ddd:HH:MM UTC, at least 30 minutes."),
+		"parameters":                schema.MapAttribute{Optional: true, ElementType: types.StringType, Description: "Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back."},
+		"log_exports":               schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})), Description: "Engine logs sent to Observability: error, slow and audit."},
+		"deletion_protection":       schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "While true, the database can't be destroyed."},
+		"status":                    schema.StringAttribute{Computed: true, Description: "What the database is doing."},
+		"branch_database_id":        optional("Parent database ID (dbi_) for an independent, billable branch. Omit all source_* restore settings when branching. The parent is immutable."),
+		"branch_mode":               optional("Copy mode for the branch. Choose schema (default), full or masked. Immutable."),
+		"branch_source_time":        computed("The resolved restorable time of the parent, null for ordinary databases."),
+		"branch_expires_at":         computed("Automatic deletion deadline as an RFC 3339 instant, null when no expiration was requested."),
+		"branch_time":               schema.StringAttribute{Optional: true, Description: "Restorable whole second to copy in RFC 3339 format. If omitted, the latest restorable second is chosen once. Create only."},
+		"branch_masks":              schema.MapAttribute{Optional: true, Sensitive: true, ElementType: types.StringType, Description: "For a masked copy, map each database.schema.table.column on PostgreSQL or database.table.column on other engines to redact or null. Only listed columns are masked. Terraform stores the selectors in state. Create only."},
+		"branch_expires_in_seconds": schema.Int64Attribute{Optional: true, Description: "Delete without a final backup after 300 to 2592000 seconds. Create only. Remove the resource from configuration after expiration to avoid recreation on apply."},
+		"pooling_enabled":           schema.BoolAttribute{Optional: true, Computed: true, Description: "Enable transaction pooling for PostgreSQL. Defaults to false at creation. For branches and restores with an inherited engine, the API checks compatibility at apply.", PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
+		"pooled_endpoint_hostname":  schema.StringAttribute{Computed: true, Description: "Hostname for transaction pooling, null while unavailable."},
+		"pooled_endpoint_port":      schema.Int64Attribute{Computed: true, Description: "Port for transaction pooling, null while unavailable."},
+		"reader_endpoint_hostname":  schema.StringAttribute{Computed: true, Description: "Hostname for shared read traffic, null while unavailable."},
+		"reader_endpoint_port":      schema.Int64Attribute{Computed: true, Description: "Port for shared read traffic, null while unavailable."},
+		"source_backup_id":          source("Restore this backup (dbb_) into the new database. Set it alone."),
+		"source_database_id":        source("Restore this database (dbi_) at source_time into the new database."),
+		"source_time":               source("Point in time to restore source_database_id at, an RFC 3339 instant."),
+		"operation_id":              schema.StringAttribute{Computed: true, Description: "Most recent operation initiated by this resource; unavailable on import."},
+		"operation_timeout":         schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for each asynchronous operation, for example 60m."},
+		"final_backup_on_destroy":   schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "Take a final backup, which outlives the database, when destroying it."},
 	}}
 }
 func (r *databaseResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -165,7 +193,11 @@ func (r *databaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if plan.PoolingEnabled.ValueBool() && known(plan.Engine) && plan.Engine.ValueString() != "postgresql" {
+		resp.Diagnostics.AddAttributeError(path.Root("pooling_enabled"), "Invalid database engine", "Transaction pooling requires PostgreSQL.")
+	}
 	if req.State.Raw.IsNull() {
+		plan.branchRequest(ctx, false, &resp.Diagnostics)
 		if plan.SourceBackupID.IsUnknown() || plan.SourceDatabaseID.IsUnknown() || plan.SourceTime.IsUnknown() {
 			return // checked again once known, at apply
 		}
@@ -180,6 +212,7 @@ func (r *databaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	plan.checkBranchUpdate(&state, &resp.Diagnostics)
 	// Nothing replaces a database. An unknown value counts as a change: a replaced subnet or project.
 	for name, pair := range map[string][2]types.String{"project_id": {plan.ProjectID, state.ProjectID}, "engine": {plan.Engine, state.Engine}, "subnet_id": {plan.SubnetID, state.SubnetID}, "storage_volume_type": {plan.StorageVolumeType, state.StorageVolumeType}} {
 		if !pair[0].Equal(pair[1]) {
@@ -208,10 +241,13 @@ func (r *databaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	if known(plan.StorageSizeGiB) && plan.StorageSizeGiB.ValueInt64() < state.StorageSizeGiB.ValueInt64() {
 		resp.Diagnostics.AddAttributeWarning(path.Root("storage_size_gib"), "storage_size_gib is below the database's size",
 			fmt.Sprintf("The database is %d GiB and storage never shrinks (it may have grown automatically), so this is no change. Set storage_size_gib to at least %[1]d to match.", state.StorageSizeGiB.ValueInt64()))
-		// Unknown status and operation_id are what the framework sets on any diff; when the size is the only one, restoring them makes the plan equal the state.
+		// Only suppress a size-only diff. Endpoint availability can change independently
+		// during a real update, so leave those values unknown on any non-empty plan.
 		plan.StorageSizeGiB = state.StorageSizeGiB
 		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 		same := plan
+		same.PooledEndpointHostname, same.PooledEndpointPort = state.PooledEndpointHostname, state.PooledEndpointPort
+		same.ReaderEndpointHostname, same.ReaderEndpointPort = state.ReaderEndpointHostname, state.ReaderEndpointPort
 		if !known(same.Status) {
 			same.Status = state.Status
 		}
@@ -240,6 +276,12 @@ func (r *databaseResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	body := map[string]any{"name": m.Name.ValueString(), "tags": tags, "instanceType": m.InstanceType.ValueString(), "subnet": m.SubnetID.ValueString(), "deletionProtection": m.DeletionProtection.ValueBool()}
+	if m.PoolingEnabled.ValueBool() {
+		body["poolingEnabled"] = true
+	}
+	if b := m.branchRequest(ctx, true, &resp.Diagnostics); b != nil {
+		body["branch"] = b
+	}
 	setString(body, "description", m.Description)
 	setString(body, "engine", m.Engine)
 	setString(body, "engineVersion", m.EngineVersion)
@@ -346,6 +388,9 @@ func (r *databaseResource) Update(ctx context.Context, req resource.UpdateReques
 	}
 	// Name, tags and protection are row changes; the rest only goes when it changed, since each reaches the database.
 	body := map[string]any{"name": m.Name.ValueString(), "description": m.Description.ValueStringPointer(), "tags": tags, "deletionProtection": m.DeletionProtection.ValueBool()}
+	if known(m.PoolingEnabled) && !m.PoolingEnabled.Equal(old.PoolingEnabled) {
+		body["poolingEnabled"] = m.PoolingEnabled.ValueBool()
+	}
 	if !m.InstanceType.Equal(old.InstanceType) {
 		body["instanceType"] = m.InstanceType.ValueString()
 	}
@@ -494,6 +539,7 @@ func (r *databaseResource) refresh(ctx context.Context, m *databaseModel, state 
 }
 
 func (f *databaseFields) fill(ctx context.Context, v databaseView, org string) {
+	f.connectionAndBranch(v)
 	f.ID = types.StringValue(v.Slug)
 	f.OrganizationID = types.StringValue(org)
 	f.ResourceName = types.StringValue(v.ResourceName)
@@ -531,6 +577,9 @@ func (f *databaseFields) fill(ctx context.Context, v databaseView, org string) {
 // fromAPI reads the database into the resource. parameters keeps the configured keys only, so a
 // default the API adds isn't drift; an import reads none of them.
 func (m *databaseModel) fromAPI(ctx context.Context, v databaseView, org string) {
+	if m.BranchMasks.IsNull() {
+		m.BranchMasks = types.MapNull(types.StringType)
+	}
 	configured, description := m.Parameters, m.Description
 	m.fill(ctx, v, org)
 	if description.ValueString() == "" && known(description) && v.Description == nil {

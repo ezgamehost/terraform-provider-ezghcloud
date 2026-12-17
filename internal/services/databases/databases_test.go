@@ -34,7 +34,7 @@ func schemaOf(r resource.Resource) resource.SchemaResponse {
 
 // planned is a database as Terraform plans its create: what's left out is unknown.
 func planned(ctx context.Context) databaseModel {
-	m := databaseModel{}
+	m := databaseModel{BranchMasks: types.MapNull(types.StringType)}
 	m.ID, m.OrganizationID, m.ResourceName, m.VPCID, m.Status = types.StringUnknown(), types.StringUnknown(), types.StringUnknown(), types.StringUnknown(), types.StringUnknown()
 	m.ProjectID, m.Name, m.Engine, m.EngineVersion = types.StringValue("prj_test"), types.StringValue("orders"), types.StringValue("postgresql"), types.StringValue("18")
 	m.InstanceType, m.SubnetID = types.StringValue("gs-1.large"), types.StringValue("sbn_123456789abc")
