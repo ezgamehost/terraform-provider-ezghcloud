@@ -44,7 +44,7 @@ Read an existing EZGH Cloud database by its ID.
 - `parameters` (Map of String) Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back.
 - `pooled_endpoint_hostname` (String) Hostname for transaction pooling, null while unavailable.
 - `pooled_endpoint_port` (Number) Port for transaction pooling, null while unavailable.
-- `pooling_enabled` (Boolean) Enable transaction pooling for PostgreSQL. Defaults to false at creation. For branches and restores with an inherited engine, the API checks compatibility at apply.
+- `pooling_enabled` (Boolean) Whether transaction pooling is enabled for PostgreSQL. Defaults to false at creation. Omitting the resource argument preserves the current setting. Set false explicitly to disable pooling. For branches and restores with an inherited engine, the API checks compatibility at apply.
 - `reader_endpoint_hostname` (String) Hostname for shared read traffic, null while unavailable.
 - `reader_endpoint_port` (Number) Port for shared read traffic, null while unavailable.
 - `resource_name` (String) IAM resource name.

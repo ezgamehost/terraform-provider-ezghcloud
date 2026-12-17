@@ -3,12 +3,12 @@
 page_title: "ezghcloud_database_read_replica Resource - ezghcloud"
 subcategory: ""
 description: |-
-  An asynchronous PostgreSQL read replica. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.
+  An asynchronous PostgreSQL read replica. If the replica fails, the next apply requests an in-place rebuild from its source. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.
 ---
 
 # ezghcloud_database_read_replica (Resource)
 
-An asynchronous PostgreSQL read replica. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.
+An asynchronous PostgreSQL read replica. If the replica fails, the next apply requests an in-place rebuild from its source. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.
 
 
 

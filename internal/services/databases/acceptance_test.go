@@ -623,6 +623,15 @@ func (f *fixture) replica(t *testing.T, w http.ResponseWriter, r *http.Request, 
 	}
 	switch r.Method {
 	case "PATCH":
+		if obj["status"] == "failed" {
+			if len(body) != 1 || body["name"] != obj["name"] {
+				t.Errorf("expected in-place retry of the existing replica, got %v", body)
+			}
+			obj["status"], obj["reason"], obj["lagBytes"] = "available", nil, "50"
+			obj["endpoint"] = map[string]any{"hostname": "report.example.test", "port": 5432}
+			accepted("retry-replica", id)
+			return
+		}
 		if len(body) != 4 || body["dedicated"] != true || body["maxLagBytes"] != "40000" || body["instanceType"] != "gs-1.xlarge" || body["tags"] == nil {
 			t.Errorf("expected mutable fields only, got %v", body)
 		}
@@ -680,6 +689,18 @@ data "ezghcloud_database_read_replica" "report" {
 				resource.TestCheckResourceAttr("data."+name, "endpoint_hostname", "report.example.test"),
 				resource.TestCheckResourceAttr("data."+name, "storage_size_gib", "30"))},
 			{ResourceName: name, ImportState: true, ImportStateId: "org_test/prj_test/dbr_123456789abc", ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+			{Config: config, PreConfig: func() {
+				// An operation can fail after a timed-out create returned its ID.
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				obj := f.objects["dbr_123456789abc"]
+				obj["status"], obj["endpoint"], obj["reason"], obj["lagBytes"] = "failed", nil, "could not stream", nil
+			}, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "status", "available"),
+					resource.TestCheckResourceAttr(name, "id", "dbr_123456789abc"),
+					resource.TestCheckResourceAttr(name, "lag_bytes", "50"),
+					resource.TestCheckResourceAttr(name, "endpoint_hostname", "report.example.test"))},
 			{Config: update, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)}},
 				Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(name, "status", "degraded"), resource.TestCheckResourceAttr(name, "tags.team", "analytics"),
 					resource.TestCheckNoResourceAttr(name, "endpoint_hostname"), resource.TestCheckNoResourceAttr("data."+name, "lag_bytes"))},

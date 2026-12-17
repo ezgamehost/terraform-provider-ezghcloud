@@ -42,7 +42,7 @@ A managed PostgreSQL, Percona Server or MariaDB database with a direct endpoint.
 - `maintenance_window_utc` (String) Weekly maintenance window, ddd:HH:MM-ddd:HH:MM UTC, at least 30 minutes.
 - `operation_timeout` (String) Maximum wait for each asynchronous operation, for example 60m.
 - `parameters` (Map of String) Engine parameters. The whole set: a key left out goes back to its default. Only configured keys are read back.
-- `pooling_enabled` (Boolean) Enable transaction pooling for PostgreSQL. Defaults to false at creation. For branches and restores with an inherited engine, the API checks compatibility at apply.
+- `pooling_enabled` (Boolean) Whether transaction pooling is enabled for PostgreSQL. Defaults to false at creation. Omitting the resource argument preserves the current setting. Set false explicitly to disable pooling. For branches and restores with an inherited engine, the API checks compatibility at apply.
 - `source_backup_id` (String) Restore this backup (dbb_) into the new database. Set it alone. Only applies at create: a later change or removal is ignored.
 - `source_database_id` (String) Restore this database (dbi_) at source_time into the new database. Only applies at create: a later change or removal is ignored.
 - `source_time` (String) Point in time to restore source_database_id at, an RFC 3339 instant. Only applies at create: a later change or removal is ignored.

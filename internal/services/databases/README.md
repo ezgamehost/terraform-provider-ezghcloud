@@ -12,7 +12,7 @@ resource in state.
 | Database `branch_database_id`, `branch_mode` | Create a separate database from a parent. Returned by reads and import. Changing ancestry or mode is refused at plan. No implicit replacement |
 | Database `branch_time`, `branch_expires_in_seconds`, `branch_masks` | Create-only inputs. Changing the point, deadline or masks is refused. Import omits these private inputs. Selectors and methods are sensitive in plans and retained in Terraform state |
 | Database `branch_source_time`, `branch_expires_at` | Computed immutable lineage, null on earlier APIs. An expired database will be recreated on the next apply while still declared |
-| Database `pooling_enabled` | PostgreSQL only. Opt in on create, change via PATCH. Omitted configuration preserves a remotely enabled pool |
+| Database `pooling_enabled` | PostgreSQL only. Opt in on create, change via PATCH. Omitted configuration preserves a remotely enabled pool. Set `false` to disable it |
 | Database `pooled_endpoint_hostname`, `pooled_endpoint_port`, `reader_endpoint_hostname`, `reader_endpoint_port` | Computed from the published endpoints. Null while unavailable or on an older service |
 | Database `engine_version` | Refused at plan: a replacement would destroy data. Major upgrades go through a blue/green deployment; its switchover keeps the `dbi_`, name and endpoint, so set the new version after it and nothing is replaced |
 | Database `storage_size_gib` | Grows in place. A floor: a value below the database's size (it may have grown automatically) is a plan warning and no change, with or without `storage_max_size_gib` |
@@ -27,6 +27,7 @@ resource in state.
 | Backup `project_id`, `database_id` | Refused at plan, an unknown value too: a replacement would delete the backup, which outlives its database. So `-replace` or a taint of a database a backup names by attribute is refused; a backup that names a literal `dbi_` is kept |
 | Read replica `project_id`, `database_id`, `region` | Refuse changes, including source replacement. Import as `organization_id/project_id/dbr_…` |
 | Read replica `name`, `instance_type`, `dedicated`, `max_lag_bytes`, `tags` | Update only the changed fields. Lag and endpoints are read from the service and can be null while unhealthy |
+| Read replica `status` | A failed replica gets an in-place rebuild on the next apply even with unchanged configuration. A degraded reader can recover without an update |
 | Read replica promotion | Explicit CLI or console action. Remove the replica from configuration after promotion and import its new database. Leaving the old declaration in place recreates a reader on the next apply |
 | Backup destroy | `DELETE` answers with the backup deleting; it has left the project's lists |
 

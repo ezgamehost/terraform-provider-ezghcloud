@@ -65,7 +65,7 @@ func (*replicaResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 	immutable := func(desc string) schema.StringAttribute {
 		return schema.StringAttribute{Computed: true, Description: desc, PlanModifiers: keepString}
 	}
-	resp.Schema = schema.Schema{Description: "An asynchronous PostgreSQL read replica. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.", Attributes: map[string]schema.Attribute{
+	resp.Schema = schema.Schema{Description: "An asynchronous PostgreSQL read replica. If the replica fails, the next apply requests an in-place rebuild from its source. Destroying the replica leaves its source unchanged. Promotion is an explicit action outside Terraform. After promotion, remove the replica from configuration and import the new database separately.", Attributes: map[string]schema.Attribute{
 		"id":                      immutable("Read replica ID (dbr_)."),
 		"organization_id":         immutable("Organization managed by the configured provider."),
 		"project_id":              schema.StringAttribute{Required: true, Description: "Project containing the source database. Immutable."},
@@ -128,6 +128,16 @@ func (*replicaResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	for k, pair := range map[string][2]types.String{"project_id": {m.ProjectID, state.ProjectID}, "database_id": {m.DatabaseID, state.DatabaseID}, "region": {m.Region, state.Region}} {
 		if !pair[0].Equal(pair[1]) {
 			resp.Diagnostics.AddAttributeError(path.Root(k), k+" can't change", "Create a separate read replica to change the source, project or region.")
+		}
+	}
+	if state.Status.ValueString() == "failed" && !resp.Diagnostics.HasError() {
+		// Refresh can discover a failure after create timed out. Request an
+		// update under the same ID even if configuration has not changed.
+		for _, key := range []string{"status", "reason", "operation_id", "updated_at", "lag_bytes", "last_reported_at", "endpoint_hostname", "storage_volume_type"} {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(key), types.StringUnknown())...)
+		}
+		for _, key := range []string{"endpoint_port", "storage_size_gib", "storage_iops", "storage_throughput_mbps"} {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(key), types.Int64Unknown())...)
 		}
 	}
 }
@@ -206,6 +216,10 @@ func (m *replicaModel) body(ctx context.Context, old *replicaModel, d *diag.Diag
 		tags, diags := stringMap(ctx, m.Tags)
 		d.Append(diags...)
 		b["tags"] = tags
+	}
+	if len(b) == 0 && old != nil && old.Status.ValueString() == "failed" {
+		// The API rebuilds a failed replica on any nonempty PATCH.
+		b["name"] = m.Name.ValueString()
 	}
 	return b
 }
