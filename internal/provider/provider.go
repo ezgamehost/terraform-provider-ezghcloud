@@ -19,6 +19,7 @@ import (
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/hostedqueues"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/iam"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/kubernetes"
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/lake"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/network"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/waf"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/warehouse"
@@ -45,7 +46,7 @@ func (p *cloudProvider) Metadata(_ context.Context, _ framework.MetadataRequest,
 }
 
 func (p *cloudProvider) Schema(_ context.Context, _ framework.SchemaRequest, resp *framework.SchemaResponse) {
-	services := "orgs, compute, network, firewall, blockstore, images, databases, caches, files, dns, certificates, kubernetes, lb, waf, cdn, hostedqueues, warehouse"
+	services := "orgs, compute, network, firewall, blockstore, images, databases, caches, files, dns, certificates, kubernetes, lb, waf, cdn, hostedqueues, warehouse, lake"
 	resp.Schema = schema.Schema{Description: "Manage EZGH Cloud infrastructure and IAM through its public APIs.", Attributes: map[string]schema.Attribute{
 		"api_token":       schema.StringAttribute{Optional: true, Sensitive: true, Description: "Customer bearer credential. Defaults to EZGHCLOUD_API_TOKEN. The credential is never stored as a resource attribute."},
 		"organization_id": schema.StringAttribute{Optional: true, Description: "Organization identifier. Defaults to EZGHCLOUD_ORGANIZATION_ID. Use provider aliases for multiple organizations."},
@@ -105,6 +106,7 @@ func (p *cloudProvider) Resources(context.Context) []func() resource.Resource {
 	out = append(out, caches.Resources()...)
 	out = append(out, hostedqueues.Resources()...)
 	out = append(out, warehouse.Resources()...)
+	out = append(out, lake.Resources()...)
 	out = append(out, files.Resources()...)
 	out = append(out, dns.Resources()...)
 	out = append(out, certificates.Resources()...)
@@ -121,6 +123,7 @@ func (p *cloudProvider) DataSources(context.Context) []func() datasource.DataSou
 	out = append(out, caches.DataSources()...)
 	out = append(out, hostedqueues.DataSources()...)
 	out = append(out, warehouse.DataSources()...)
+	out = append(out, lake.DataSources()...)
 	out = append(out, files.DataSources()...)
 	out = append(out, dns.DataSources()...)
 	out = append(out, waf.DataSources()...)

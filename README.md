@@ -10,14 +10,15 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.19.0"
+      version = "~> 0.20.0"
     }
   }
 }
 ```
 
 Run `terraform init` or `tofu init` in the configuration directory. The
-[database example](examples/databases) uses this source. Existing workspaces
+[database](examples/databases) and [Lake](examples/lake) examples use this source.
+Existing workspaces
 should keep their current source address until any state migration is planned.
 For local examples that use the shorthand `ezgamehost/ezghcloud`, use the
 development override below. The shorthand resolves through the tool's default
@@ -26,8 +27,8 @@ registry.
 The provider covers projects, VPCs, network gateways, NAT gateways, route tables, subnets, firewalls, SSH keys,
 instances, volumes, databases with backups, branches, read replicas, connection pooling,
 IAM users and query budgets, caches with their users, and file systems with their mount targets
-and access points, DNS zones and record sets, Web Certificates domain authorizations
-and certificates, Kubernetes clusters with their node groups, add-ons, access entries and pod
+and access points, Lake table buckets, namespaces and Iceberg tables, DNS zones and record sets,
+Web Certificates domain authorizations and certificates, Kubernetes clusters with their node groups, add-ons, access entries and pod
 identity associations, WAFs and their load balancer attachments, CDN distributions, plus IAM bots, groups, policies, memberships, policy
 attachments, API keys, invitations, and federation configuration, with import and
 lookup data sources where supported.
@@ -62,7 +63,7 @@ validate`, `plan`, and `apply` directly; `terraform init` still tries to install
 published provider. See [provider configuration](docs/index.md),
 [infrastructure examples](examples/compute), [network examples](examples/network),
 [database examples](examples/databases), [Hosted Queues examples](examples/hosted-queues),
-[Warehouse examples](examples/warehouse) and [IAM examples](examples/iam).
+[Warehouse examples](examples/warehouse), [Lake examples](examples/lake) and [IAM examples](examples/iam).
 
 ```sh
 export EZGHCLOUD_API_TOKEN='your-bearer-credential'
@@ -90,6 +91,27 @@ API responses have both UUID identifiers and prefixed identifiers. IAM and proje
 resources expose the API's ID plus a separate `slug`; compute, storage and network
 resources expose their prefixed identifier. Use resource attribute references rather
 than constructing or converting identifiers yourself.
+
+### Lake
+
+The [Lake example](examples/lake) creates a managed table bucket, namespace
+and UTC day-partitioned Iceberg table. Set `bucket_id` to attach a compatible
+existing EZGH Object Storage bucket instead. Choose the storage mode before
+creating the table. Changing it requires replacement. Use a prefixed project
+ID (`prj_`) in both the configuration and import command.
+
+Append nullable columns at the end of `columns` and adjust maintenance in
+place. Use the API or CLI for ingestion and queries. The provider keeps
+table definitions in state and never fetches rows or file credentials.
+If the provider warns about maintenance or refresh after creating a table,
+run a fresh plan with refresh enabled to reconcile the table in place.
+
+Destroy deletes managed tables or detaches customer tables, leaving customer
+files in place. To retain the metadata location for a customer table, destroy
+the table first, save its handoff with `ezgh lake table-buckets handoffs <table-bucket-id>`, then
+remove the remaining resources. Neither a namespace nor a table bucket can
+be deleted while it contains children. See the [Lake lifecycle](internal/services/lake)
+for import and replacement behavior.
 
 ## Verification
 

@@ -1,0 +1,33 @@
+# Lake catalog lifecycle
+
+The resource matrix below follows the Lake API in us-west-1, checked against
+the deployed OpenAPI document and handlers on 2026-12-18. The three IDs are
+`tbk_`, `lns_` and `ltb_`. Each data source reads one object by project
+and ID. Use the same prefixed project ID (`prj_`) in configuration and
+in `organization_id/project_id/id` imports. This avoids replacing resources
+when an identifier changes form.
+
+| Object and field | Behavior |
+| --- | --- |
+| All resources, `name`, `project_id` | Replace. To protect important tables, use Terraform's `lifecycle { prevent_destroy = true }`. |
+| Table bucket, `region`, `storage_mode`, `bucket_id` | Replace. Customer mode attaches a compatible, existing EZGH Object Storage bucket. Revocation surfaces in status. Terraform never restores access automatically. |
+| Namespace, `table_bucket_id` | Replace. |
+| Table, `namespace_id`, `partition_by_day` | Replace. Day partitioning requires a required timestamptz column. |
+| Table, `columns` | Create in order, then append nullable columns in place. Refuse drops, renames, type changes, required additions and reordering. Preserve assigned field IDs. |
+| Table, `history_hours`, `target_file_size_mib` | Change in place. Omitted values keep the current settings. Lake starts at 24 hours and 128 MiB. |
+| Table data source, `snapshot_id`, `metadata_revision` | Read only. Publishing events does not change a managed resource's desired configuration. |
+| Table bucket and table, `operation_timeout` | Local wait bound. The resource keeps the assigned ID and operation ID if the wait is interrupted. |
+
+If a create completes and a subsequent maintenance or refresh call fails,
+the provider keeps the resource and reports a warning. Run a new plan with
+refresh enabled to read the current policy and retry changes in place.
+
+Schema and maintenance updates each compare the live document against the
+planned base and use its ETag. A conflict requires a fresh plan. Destroy
+deletes managed tables and detaches individual customer tables. Customer
+files remain in Object Storage. Save the handoff before deleting the table
+bucket if you need to locate the final metadata from Lake later. Neither
+deleting a namespace nor deleting a table bucket removes children.
+
+Rows, SQL, results, file credentials and one-off operations such as export
+stay outside state. Use the Lake CLI or API for those workflows.

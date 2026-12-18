@@ -1,0 +1,393 @@
+package lake_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/provider"
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+const (
+	org         = "org_111111111111"
+	project     = "prj_222222222222"
+	orgUUID     = "019c4d97-0c33-71de-8f8a-d0df31a555aa"
+	projectUUID = "019c4d97-0c33-71de-8f8a-d0df31a555bb"
+	bucketID    = "tbk_333333333333"
+	customerID  = "bkt_444444444444"
+	namespaceID = "lns_555555555555"
+	tableID     = "ltb_666666666666"
+	root        = "/v1/organizations/" + org + "/projects/" + project
+	bucket      = root + "/table-buckets/" + bucketID
+	namespace   = root + "/namespaces/" + namespaceID
+	table       = root + "/tables/" + tableID
+)
+
+var factories = map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(provider.New("test")())}
+
+type object = map[string]any
+
+// The public API accepts slugs in the request path, returns slugs for catalog
+// objects and UUIDs in operations. No call to Object Storage belongs here.
+type fixture struct {
+	sync.Mutex
+	objects          map[string]object
+	mutations        []string
+	count            int
+	refusePolicyOnce bool
+}
+
+func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.Lock()
+	defer f.Unlock()
+	p := r.URL.EscapedPath()
+	write := func(status int, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if data != nil {
+			_ = json.NewEncoder(w).Encode(data)
+		}
+	}
+	bad := func() {
+		write(400, object{"error": object{"code": "invalid_request", "message": "Wrong request shape"}})
+	}
+	var body object
+	if r.Method != "GET" {
+		if r.Header.Get("Idempotency-Key") == "" {
+			bad()
+			return
+		}
+		if r.Method != "DELETE" && json.NewDecoder(r.Body).Decode(&body) != nil {
+			bad()
+			return
+		}
+		f.mutations = append(f.mutations, r.Method+" "+strings.TrimPrefix(p, root))
+	}
+	create := func(id string) object {
+		o := object{"id": id, "slug": id, "resourceName": "ezgh:us-west-1:" + org + ":" + project + ":" + id, "name": body["name"], "region": "us-west-1", "status": "active", "organizationId": org, "projectId": project}
+		f.objects[p+"/"+id] = o
+		return o
+	}
+	accepted := func(o object, kind, event string) {
+		f.count++
+		id := fmt.Sprintf("019c4d97-0c33-71de-8f8a-%012d", f.count)
+		location := "/v1/organizations/" + orgUUID + "/operations/" + id
+		op := object{"id": id, "organizationId": orgUUID, "projectId": projectUUID, "status": "queued", "type": event, "target": object{"id": "019c4d97-0c33-71de-8f8a-00cdeedf4077", "type": kind, "resourceName": o["resourceName"]}}
+		w.Header().Set("Location", location)
+		w.Header().Set("Retry-After", "0")
+		write(202, op)
+		op["status"] = "succeeded"
+		f.objects[location] = op
+	}
+	switch r.Method + " " + p {
+	case "POST " + root + "/table-buckets":
+		if body["region"] != "us-west-1" || (body["storageMode"] == "customer") != (body["bucketId"] == customerID) {
+			bad()
+			return
+		}
+		o := create(bucketID)
+		o["storageMode"], o["bucketId"] = body["storageMode"], body["bucketId"]
+		if body["storageMode"] == "customer" {
+			o["bucketName"] = "events-file-bucket"
+		}
+		accepted(o, "TableBucket", "CreateTableBucket")
+	case "POST " + root + "/namespaces":
+		if f.objects[bucket] == nil || body["tableBucketId"] != bucketID {
+			bad()
+			return
+		}
+		o := create(namespaceID)
+		o["tableBucketId"] = bucketID
+		write(201, o)
+	case "POST " + root + "/tables":
+		if f.objects[namespace] == nil || body["namespaceId"] != namespaceID || len(body) != 4 {
+			bad()
+			return
+		}
+		cols, ok := body["columns"].([]any)
+		partitions := []any{object{"column": "ts", "transform": "day"}}
+		if body["name"] == "unpartitioned" {
+			partitions = []any{}
+		}
+		if !ok || len(cols) != 2 || !reflect.DeepEqual(body["partitionBy"], partitions) {
+			bad()
+			return
+		}
+		for i, c := range cols {
+			if c.(object)["fieldId"] != nil {
+				bad()
+				return
+			}
+			c.(object)["fieldId"] = i + 1
+		}
+		o := create(tableID)
+		o["columns"], o["partitionBy"], o["schemaId"] = cols, body["partitionBy"], 0
+		o["namespaceId"], o["namespaceName"], o["tableBucketId"] = namespaceID, "app", bucketID
+		o["tableUuid"], o["storageMode"] = "019c4d97-0c33-71de-8f8a-aadd299a22fb", f.objects[bucket]["storageMode"]
+		o["metadataRevision"], o["snapshotId"] = 1, nil
+		f.objects[table+"/maintenance"] = object{"targetFileSizeMiB": 128, "historyHours": 24}
+		accepted(o, "Table", "CreateTable")
+	case "GET " + table + "/schema":
+		o := f.objects[table]
+		w.Header().Set("ETag", `"current-schema"`)
+		write(200, object{"columns": o["columns"], "schemaId": o["schemaId"], "partitionBy": o["partitionBy"]})
+	case "PUT " + table + "/schema":
+		o := f.objects[table]
+		cols, ok := body["columns"].([]any)
+		if !ok || len(cols) != 3 || r.Header.Get("If-Match") != `"current-schema"` || len(body) != 1 || cols[0].(object)["fieldId"] != float64(1) || cols[1].(object)["fieldId"] != float64(2) || cols[2].(object)["fieldId"] != nil || cols[2].(object)["required"] != false {
+			bad()
+			return
+		}
+		cols[2].(object)["fieldId"] = 3
+		o["columns"], o["schemaId"] = cols, 1
+		accepted(o, "Table", "UpdateTableSchema")
+	case "PUT " + table + "/maintenance":
+		if f.refusePolicyOnce {
+			f.refusePolicyOnce = false
+			write(409, object{"error": object{"code": "resource_busy", "message": "Table is busy"}})
+			return
+		}
+		if r.Header.Get("If-Match") != `"current-policy"` || len(body) != 2 || body["historyHours"] == nil || body["targetFileSizeMiB"] == nil {
+			bad()
+			return
+		}
+		f.objects[p] = body
+		write(200, body)
+	case "DELETE " + table, "POST " + table + "/detach":
+		o := f.objects[table]
+		if o == nil || (o["storageMode"] == "managed") != (r.Method == "DELETE") {
+			bad()
+			return
+		}
+		delete(f.objects, table)
+		delete(f.objects, table+"/maintenance")
+		event := "DeleteTable"
+		if r.Method == "POST" {
+			event = "DetachTable"
+		}
+		accepted(o, "Table", event)
+	case "DELETE " + namespace:
+		if f.objects[table] != nil {
+			bad()
+			return
+		}
+		delete(f.objects, p)
+		write(204, nil)
+	case "DELETE " + bucket:
+		if f.objects[namespace] != nil {
+			bad()
+			return
+		}
+		accepted(f.objects[p], "TableBucket", "DeleteTableBucket")
+		delete(f.objects, p)
+	case "GET " + root:
+		write(200, object{"id": projectUUID, "slug": project})
+	default:
+		if r.Method != "GET" {
+			bad()
+			return
+		}
+		if p == table+"/maintenance" {
+			w.Header().Set("ETag", `"current-policy"`)
+		}
+		if o := f.objects[p]; o != nil {
+			write(200, o)
+			return
+		}
+		write(404, object{"error": object{"code": "not_found", "message": "Resource not found"}})
+	}
+}
+
+const resources = `
+resource "ezghcloud_lake_table_bucket" "events" {
+  project_id = "prj_222222222222"
+  name = "events"
+}
+resource "ezghcloud_lake_namespace" "app" {
+  project_id = "prj_222222222222"
+  table_bucket_id = ezghcloud_lake_table_bucket.events.id
+  name = "app"
+}
+resource "ezghcloud_lake_table" "orders" {
+  project_id = "prj_222222222222"
+  namespace_id = ezghcloud_lake_namespace.app.id
+  name = "orders"
+  columns = [
+    { name = "ts", type = "timestamptz", required = true },
+    { name = "id", type = "long" },
+  ]
+  partition_by_day = "ts"
+  history_hours = 72
+}
+data "ezghcloud_lake_table_bucket" "events" {
+  project_id = "prj_222222222222"
+  id = ezghcloud_lake_table_bucket.events.id
+}
+data "ezghcloud_lake_namespace" "app" {
+  project_id = "prj_222222222222"
+  id = ezghcloud_lake_namespace.app.id
+}
+data "ezghcloud_lake_table" "orders" {
+  project_id = "prj_222222222222"
+  id = ezghcloud_lake_table.orders.id
+  depends_on = [ezghcloud_lake_table.orders]
+}
+`
+
+func setup(t *testing.T) (*fixture, string) {
+	t.Helper()
+	f := &fixture{objects: make(map[string]object)}
+	s := httptest.NewServer(f)
+	t.Cleanup(s.Close)
+	t.Setenv("EZGHCLOUD_API_TOKEN", "fixture")
+	t.Setenv("EZGHCLOUD_ORGANIZATION_ID", org)
+	return f, fmt.Sprintf(`provider "ezghcloud" {
+  endpoints = {lake = %[1]q, orgs = %[1]q}
+}
+`, s.URL) + resources
+}
+
+const (
+	bucketResource    = "ezghcloud_lake_table_bucket.events"
+	namespaceResource = "ezghcloud_lake_namespace.app"
+	tableResource     = "ezghcloud_lake_table.orders"
+)
+
+func TestAccLakeLifecycle(t *testing.T) {
+	f, cfg := setup(t)
+	v2 := strings.Replace(cfg, "  ]", `    { name = "amount", type = "decimal(12,2)" },
+  ]
+  target_file_size_mib = 64`, 1)
+	imp := func(name, id string) resource.TestStep {
+		return resource.TestStep{Config: v2, ResourceName: name, ImportState: true, ImportStateId: org + "/" + project + "/" + id, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}}
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(bucketResource, "storage_mode", "managed"),
+				resource.TestCheckResourceAttr("data."+bucketResource, "name", "events"),
+				resource.TestCheckResourceAttr("data."+namespaceResource, "table_bucket_id", bucketID),
+				resource.TestCheckResourceAttr("data."+tableResource, "namespace_id", namespaceID),
+				resource.TestCheckResourceAttr(tableResource, "target_file_size_mib", "128"),
+				resource.TestCheckResourceAttr(tableResource, "history_hours", "72"),
+				resource.TestCheckResourceAttr(tableResource, "columns.1.required", "false"),
+				resource.TestCheckResourceAttr(tableResource, "field_ids.ts", "1"),
+				resource.TestCheckResourceAttr(tableResource, "partition_by_day", "ts"))},
+			{Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+			{Config: v2, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(tableResource, "id", tableID),
+				resource.TestCheckResourceAttr(tableResource, "schema_id", "1"),
+				resource.TestCheckResourceAttr(tableResource, "columns.2.name", "amount"),
+				resource.TestCheckResourceAttr("data."+tableResource, "field_ids.amount", "3"),
+				resource.TestCheckResourceAttr(tableResource, "target_file_size_mib", "64"))},
+			imp(bucketResource, bucketID), imp(namespaceResource, namespaceID), imp(tableResource, tableID),
+			{Config: v2, PreConfig: func() {
+				f.Lock()
+				defer f.Unlock()
+				f.objects[table+"/maintenance"]["historyHours"] = 144
+				f.objects[table]["snapshotId"] = "9223372036854775806"
+				f.objects[table]["metadataRevision"] = 2
+			}, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data."+tableResource, "snapshot_id", "9223372036854775806"),
+				resource.TestCheckResourceAttr(tableResource, "history_hours", "72"))},
+			{Config: cfg, PlanOnly: true, ExpectError: regexp.MustCompile("(?i)existing columns")},
+			{Config: v2, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		},
+		CheckDestroy: func(*terraform.State) error {
+			f.Lock()
+			defer f.Unlock()
+			want := []string{"POST /table-buckets", "POST /namespaces", "POST /tables", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/schema", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "DELETE /tables/" + tableID, "DELETE /namespaces/" + namespaceID, "DELETE /table-buckets/" + bucketID}
+			if !reflect.DeepEqual(f.mutations, want) {
+				return fmt.Errorf("unexpected Lake changes: %v", f.mutations)
+			}
+			return nil
+		}})
+}
+
+func TestAccLakeCreatedTableSurvivesMaintenanceFailure(t *testing.T) {
+	f, cfg := setup(t)
+	f.refusePolicyOnce = true
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: cfg, ExpectNonEmptyPlan: true, Check: resource.TestCheckResourceAttr(tableResource, "id", tableID)},
+			{Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(tableResource, plancheck.ResourceActionUpdate),
+			}}, Check: resource.TestCheckResourceAttr(tableResource, "history_hours", "72")},
+			{Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		},
+	})
+	f.Lock()
+	defer f.Unlock()
+	if strings.Count(strings.Join(f.mutations, "\n"), "POST /tables") != 1 {
+		t.Fatalf("recreated a completed table: %v", f.mutations)
+	}
+}
+
+func TestAccLakeCustomerDetach(t *testing.T) {
+	f, cfg := setup(t)
+	cfg = strings.Replace(cfg, `name = "events"`, `name = "events"
+  storage_mode = "customer"
+  bucket_id = "bkt_444444444444"`, 1)
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(bucketResource, "bucket_name", "events-file-bucket"),
+			resource.TestCheckResourceAttr(tableResource, "storage_mode", "customer"))},
+		{Config: cfg, PreConfig: func() {
+			f.Lock()
+			defer f.Unlock()
+			f.objects[bucket]["status"] = "blocked"
+		}, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		{Config: cfg, PreConfig: func() { f.Lock(); defer f.Unlock(); f.objects[bucket]["status"] = "active" }},
+	}, CheckDestroy: func(*terraform.State) error {
+		f.Lock()
+		defer f.Unlock()
+		if !strings.HasSuffix(strings.Join(f.mutations, "\n"), "POST /tables/"+tableID+"/detach\nDELETE /namespaces/"+namespaceID+"\nDELETE /table-buckets/"+bucketID) {
+			return fmt.Errorf("unexpected customer destroy: %v", f.mutations)
+		}
+		return nil
+	}})
+}
+
+func TestAccLakeUnpartitionedReplacement(t *testing.T) {
+	_, cfg := setup(t)
+	unpartitioned := strings.Replace(strings.Replace(cfg, `name = "orders"`, `name = "unpartitioned"`, 1), `  partition_by_day = "ts"`, "", 1)
+	omit := strings.Replace(unpartitioned, "  history_hours = 72", "", 1)
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: cfg},
+		{Config: unpartitioned, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(tableResource, plancheck.ResourceActionDestroyBeforeCreate)}},
+			Check: resource.TestCheckNoResourceAttr(tableResource, "partition_by_day")},
+		{Config: omit, Check: resource.TestCheckResourceAttr(tableResource, "history_hours", "72")},
+	}})
+}
+
+func TestAccLakeValidation(t *testing.T) {
+	f, cfg := setup(t)
+	steps := []resource.TestStep{}
+	for _, bad := range []struct{ from, to, why string }{
+		{project, projectUUID, "Use a project ID"},
+		{`name = "events"`, `name = "events"
+  storage_mode = "customer"`, "Set bucket_id for customer storage"},
+		{`name = "events"`, `name = "events"
+  bucket_id = "bkt_333333333333"`, "Omit bucket_id for managed storage"},
+		{`name = "app"`, `name = "temp"`, "reserved by SQL"},
+		{`partition_by_day = "ts"`, `partition_by_day = "id"`, "required timestamptz"},
+		{`history_hours = 72`, `history_hours = 23`, "24 to 720 hours"},
+	} {
+		steps = append(steps, resource.TestStep{Config: strings.Replace(cfg, bad.from, bad.to, 1), PlanOnly: true, ExpectError: regexp.MustCompile(bad.why)})
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+	if len(f.mutations) != 0 {
+		t.Fatalf("invalid plans caused writes %v", f.mutations)
+	}
+}
