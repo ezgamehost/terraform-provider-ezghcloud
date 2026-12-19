@@ -26,6 +26,8 @@ func bounded(ctx context.Context, m model, d *diag.Diagnostics) (context.Context
 func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]any {
 	body := map[string]any{"name": m.base().Name.ValueString()}
 	switch v := catalogModel(m).(type) {
+	case *connectionModel:
+		return v.create(ctx, d)
 	case *bucketModel:
 		body["region"], body["storageMode"], body["bucketId"] = v.Region.ValueString(), v.Mode.ValueString(), v.BucketID.ValueStringPointer()
 	case *namespaceModel:
@@ -101,6 +103,9 @@ func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	event := "CreateTableBucket"
+	if r.kind == connectionKind {
+		event = "CreatePipelineConnection"
+	}
 	if r.kind == tableKind {
 		event = "CreateTable"
 	}
@@ -241,7 +246,11 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	plan.base().ID = prior.base().ID
 	plan.base().Org = prior.base().Org
-	// Only tables have remote updates. A local operation_timeout change
+	if r.kind == connectionKind {
+		r.updateConnection(ctx, plan.(*connectionModel), prior.(*connectionModel), &resp.State, d)
+		return
+	}
+	// A local operation_timeout change
 	// should not start an operation, including on a blocked table bucket.
 	if o := operation(plan); o != nil {
 		o.OperationID = operation(prior).OperationID
@@ -297,6 +306,13 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	method, p, event := "DELETE", b.item(r.client, r.kind), "DeleteTableBucket"
 	var body any
+	if t, ok := m.(*connectionModel); ok {
+		if !t.matches(v) || v.SubscriptionCount == nil || *v.SubscriptionCount != 0 {
+			report(d, errors.New("the pipeline connection changed or is still bound, refresh and remove its subscriptions before deleting it"))
+			return
+		}
+		event = "DeletePipelineConnection"
+	}
 	if t, ok := catalogModel(m).(*tableModel); ok {
 		if !v.writerReleased() {
 			report(d, errors.New("cannot confirm that the table is free of pipeline writers, remove any binding explicitly before destroying the table"))
@@ -339,6 +355,9 @@ func (r *catalogResource) ImportState(ctx context.Context, req resource.ImportSt
 	}
 	for i, key := range []string{"organization_id", "project_id", "id"} {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(key), p[i])...)
+	}
+	if r.kind == connectionKind {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("renewal_generation"), types.Int64Value(0))...)
 	}
 	if r.kind != namespaceKind {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("operation_timeout"), types.StringValue(defaultTimeout))...)

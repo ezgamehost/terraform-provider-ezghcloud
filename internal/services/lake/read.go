@@ -64,11 +64,16 @@ func getPolicy(ctx context.Context, c *client.Client, b *identity) (policy, stri
 
 func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Diagnostics) error {
 	b := m.base()
+	if conn, ok := m.(*connectionModel); ok && known(conn.ResourceID) && !conn.matches(v) {
+		return errors.New("the pipeline connection identity changed, refusing to attach the existing private scope")
+	}
 	b.Name = types.StringValue(v.Name)
 	b.Region = types.StringValue(v.Region)
 	b.ResourceName = types.StringValue(v.ResourceName)
 	b.Status = types.StringValue(v.Status)
 	switch t := catalogModel(m).(type) {
+	case *connectionModel:
+		t.readConnection(v)
 	case *bucketModel:
 		t.Mode = types.StringValue(v.StorageMode)
 		t.BucketID = types.StringPointerValue(v.BucketID)
@@ -196,6 +201,8 @@ func (l *catalogLookup) Read(ctx context.Context, req datasource.ReadRequest, re
 		return
 	}
 	switch t := m.(type) {
+	case *connectionModel:
+		d.Append(resp.State.Set(ctx, t.connectionFields)...)
 	case *policyTableModel:
 		d.Append(resp.State.Set(ctx, policyTableLookup{tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision)}, t.writerFields})...)
 	case *tableModel:

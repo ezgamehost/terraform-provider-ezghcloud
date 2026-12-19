@@ -34,3 +34,40 @@ func TestLakeTablePreviewGate(t *testing.T) {
 		}
 	}
 }
+
+func checkPreviewResource(t *testing.T, name string, private ...string) {
+	t.Helper()
+	for _, gate := range []string{"", "1"} {
+		s := pipelineSchema(t, gate)
+		r, d := s.ResourceSchemas["ezghcloud_"+name], s.DataSourceSchemas["ezghcloud_"+name]
+		if gate == "" {
+			if r != nil || d != nil {
+				t.Fatalf("%s exposed before opt-in", name)
+			}
+			continue
+		}
+		if r == nil || d == nil {
+			t.Fatalf("missing %s preview resource or lookup", name)
+		}
+		for _, attr := range private {
+			sensitive := false
+			for _, a := range r.Block.Attributes {
+				if a.Name == attr {
+					sensitive = a.Sensitive
+				}
+			}
+			if !sensitive {
+				t.Errorf("resource %s.%s must be sensitive", name, attr)
+			}
+			for _, a := range d.Block.Attributes {
+				if a.Name == attr {
+					t.Errorf("lookup exposes private attribute %s.%s", name, attr)
+				}
+			}
+		}
+	}
+}
+
+func TestLakePipelineConnectionPreview(t *testing.T) {
+	checkPreviewResource(t, "lake_pipeline_connection", "selector", "start", "format", "required_fields", "options")
+}

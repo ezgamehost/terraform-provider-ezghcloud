@@ -77,6 +77,8 @@ func (k kind) model(preview bool) model {
 		return &policyTableModel{}
 	}
 	switch k {
+	case connectionKind:
+		return &connectionModel{}
 	case bucketKind:
 		return &bucketModel{}
 	case namespaceKind:
@@ -86,15 +88,12 @@ func (k kind) model(preview bool) model {
 	}
 }
 
+func (o *async) change() *async { return o }
 func operation(m model) *async {
-	switch t := catalogModel(m).(type) {
-	case *bucketModel:
-		return &t.async
-	case *tableModel:
-		return &t.async
-	default:
-		return nil
+	if a, ok := m.(interface{ change() *async }); ok {
+		return a.change()
 	}
+	return nil
 }
 
 func timeout(m model) (time.Duration, error) {
@@ -219,7 +218,7 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 	}
 	invalid := func(name, detail string) { d.AddAttributeError(path.Root(name), "Invalid Lake configuration", detail) }
 	b := m.base()
-	if known(b.Name) && !namePattern.MatchString(b.Name.ValueString()) {
+	if r.kind != connectionKind && known(b.Name) && !namePattern.MatchString(b.Name.ValueString()) {
 		invalid("name", "Use 1 to 63 lowercase letters, digits or underscores, starting with a letter.")
 	}
 	if known(b.Project) && !validID(b.Project.ValueString(), "prj") {
@@ -229,6 +228,8 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 		invalid("operation_timeout", e.Error())
 	}
 	switch v := catalogModel(m).(type) {
+	case *connectionModel:
+		v.validate(ctx, false, d)
 	case *bucketModel:
 		if known(v.Region) && strings.TrimSpace(v.Region.ValueString()) == "" {
 			invalid("region", "Specify the Lake region.")
@@ -287,6 +288,10 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 }
 
 func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if r.kind == connectionKind {
+		connectionPlan(ctx, req, resp)
+		return
+	}
 	if r.kind != tableKind || req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}

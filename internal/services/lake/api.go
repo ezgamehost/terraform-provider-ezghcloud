@@ -39,6 +39,7 @@ type policy struct {
 }
 
 type record struct {
+	Slug, CreatedAt, UpdatedAt                                        string
 	ID, OrganizationID, ProjectID, Name, Region, ResourceName, Status string
 	StorageMode, NamespaceID, NamespaceName, TableBucketID            string
 	BucketID, BucketName, TableUUID, SnapshotID                       *string
@@ -48,6 +49,7 @@ type record struct {
 	WriterStatus                                                      string
 	WriterGeneration                                                  int64
 	tableSchema
+	connectionView
 }
 
 func (b identity) item(c *client.Client, k kind, parts ...string) string {
@@ -57,8 +59,14 @@ func (b identity) item(c *client.Client, k kind, parts ...string) string {
 func (k kind) validate(v *record, b *identity) error {
 	if !validID(v.ID, k.prefix) || v.ID != b.ID.ValueString() || !validID(v.OrganizationID, "org") || !validID(v.ProjectID, "prj") ||
 		(b.Org.ValueString() != v.OrganizationID && !uuidPattern.MatchString(b.Org.ValueString())) || b.Project.ValueString() != v.ProjectID ||
-		v.ResourceName != "ezgh:"+v.Region+":"+v.OrganizationID+":"+v.ProjectID+":"+v.ID || v.Region == "" || !namePattern.MatchString(v.Name) || v.Status == "" {
+		v.ResourceName != "ezgh:"+v.Region+":"+v.OrganizationID+":"+v.ProjectID+":"+v.ID || v.Region == "" || v.Status == "" {
 		return errors.New("the Lake API returned an incomplete or mismatched resource identity")
+	}
+	if k == connectionKind {
+		return v.validateConnection()
+	}
+	if !namePattern.MatchString(v.Name) {
+		return errors.New("the Lake API returned an invalid catalog name")
 	}
 	if k != namespaceKind && v.StorageMode != "managed" && v.StorageMode != "customer" {
 		return errors.New("the Lake API returned an unknown storage mode")
@@ -211,12 +219,12 @@ func (r *catalogResource) await(ctx context.Context, out *client.Response, event
 		return err
 	}
 	switch event {
-	case "CreateTable", "CreateTableBucket":
+	case "CreateTable", "CreateTableBucket", "CreatePipelineConnection":
 		b.ID = types.StringValue(id)
 		b.Status = types.StringValue("creating")
-	case "UpdateTableSchema":
+	case "UpdateTableSchema", "RenewPipelineConnection":
 		b.Status = types.StringValue("changing")
-	case "DeleteTableBucket":
+	case "DeleteTableBucket", "DeletePipelineConnection":
 		b.Status = types.StringValue("deleting")
 	case "DeleteTable", "DetachTable":
 		b.Status = types.StringValue("draining")

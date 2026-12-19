@@ -39,19 +39,27 @@ var (
 )
 
 func Resources(preview bool) []func() resource.Resource {
-	return []func() resource.Resource{
+	out := []func() resource.Resource{
 		func() resource.Resource { return &catalogResource{kind: bucketKind} },
 		func() resource.Resource { return &catalogResource{kind: namespaceKind} },
 		func() resource.Resource { return &catalogResource{kind: tableKind, preview: preview} },
 	}
+	if preview {
+		out = append(out, func() resource.Resource { return &catalogResource{kind: connectionKind} })
+	}
+	return out
 }
 
 func DataSources(preview bool) []func() datasource.DataSource {
-	return []func() datasource.DataSource{
+	out := []func() datasource.DataSource{
 		func() datasource.DataSource { return &catalogLookup{kind: bucketKind} },
 		func() datasource.DataSource { return &catalogLookup{kind: namespaceKind} },
 		func() datasource.DataSource { return &catalogLookup{kind: tableKind, preview: preview} },
 	}
+	if preview {
+		out = append(out, func() datasource.DataSource { return &catalogLookup{kind: connectionKind} })
+	}
+	return out
 }
 
 type catalogResource struct {
@@ -110,6 +118,8 @@ func (k kind) attributes() map[string]schema.Attribute {
 		a["operation_timeout"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait per change, including the operation and subsequent reads. Defaults to 30m."}
 	}
 	switch k {
+	case connectionKind:
+		addConnectionSchema(a)
 	case bucketKind:
 		a["region"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("us-west-1"), PlanModifiers: replace, Description: "Lake region. Defaults to us-west-1. Changing it requires replacement."}
 		a["storage_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("managed"), PlanModifiers: replace, Description: "managed (default) for Lake-managed storage or customer to attach your own bucket. Changing it requires replacement."}
@@ -155,7 +165,7 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 		addWriterSchema(fields)
 	}
 	for key, field := range fields {
-		if key == "operation_id" || key == "operation_timeout" {
+		if key == "operation_id" || key == "operation_timeout" || key == "renewal_generation" || field.IsSensitive() {
 			continue
 		}
 		description, _, _ := strings.Cut(field.GetDescription(), " Changing it")
