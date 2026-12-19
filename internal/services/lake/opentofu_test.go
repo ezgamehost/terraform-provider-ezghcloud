@@ -12,17 +12,22 @@ import (
 // The Terraform test harness injects legacy registry.terraform.io addresses
 // that OpenTofu rejects. Run the real plugin against the same local fixtures.
 // Set TOFU_ACC=1 with tofu on PATH. Neither init nor a registry is needed.
-type tofuCLI struct {
+type previewCLI struct {
 	dir    string
 	binary string
 }
 
-func newTofu(t *testing.T) tofuCLI {
+func newTofu(t *testing.T) previewCLI {
 	t.Helper()
 	if os.Getenv("TOFU_ACC") != "1" {
 		t.Skip("set TOFU_ACC=1 for local OpenTofu lifecycle tests")
 	}
-	exe, err := exec.LookPath("tofu")
+	return newPreviewCLI(t, "tofu")
+}
+
+func newPreviewCLI(t *testing.T, tool string) previewCLI {
+	t.Helper()
+	exe, err := exec.LookPath(tool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +54,10 @@ func newTofu(t *testing.T) tofuCLI {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
-	return tofuCLI{dir, exe}
+	return previewCLI{dir, exe}
 }
 
-func (cli tofuCLI) write(t *testing.T, config string) {
+func (cli previewCLI) write(t *testing.T, config string) {
 	t.Helper()
 	const header = `terraform {
   required_providers {
@@ -67,13 +72,13 @@ func (cli tofuCLI) write(t *testing.T, config string) {
 	}
 }
 
-func (cli tofuCLI) run(t *testing.T, args ...string) string {
+func (cli previewCLI) run(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), cli.binary, args...)
 	cmd.Dir = cli.dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("tofu %s: %v\n%s", args[0], err, out)
+		t.Fatalf("%s %s: %v\n%s", filepath.Base(cli.binary), args[0], err, out)
 	}
 	return string(out)
 }

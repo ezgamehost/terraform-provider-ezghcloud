@@ -202,7 +202,7 @@ func TestAccLakePipelineInline(t *testing.T) {
 	}
 }
 
-func (cli tofuCLI) refuses(t *testing.T, reason string, args ...string) {
+func (cli previewCLI) refuses(t *testing.T, reason string, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), cli.binary, args...)
 	cmd.Dir = cli.dir
