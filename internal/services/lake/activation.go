@@ -165,8 +165,9 @@ func (r *activationResource) apply(ctx context.Context, m, prior *activationMode
 	m.Bot = types.StringValue(plan.RunAsBotID)
 	waiter := catalogResource{kind: pipelineKind, client: r.client}
 	if err = waiter.await(ctx, out, "ActivatePipeline", m, state, d); err != nil {
-		// A terminal failure produced no new receipt. A timeout retains
-		// the operation ID so a read can recover without another POST.
+		// A timeout retains the operation ID for refresh. After a terminal
+		// failure preserve the prior receipt unless Lake has already selected
+		// this exact plan and fenced the previous grants. Still fail the apply.
 		var failed *client.OperationError
 		if errors.As(err, &failed) {
 			if prior != nil {
@@ -174,6 +175,7 @@ func (r *activationResource) apply(ctx context.Context, m, prior *activationMode
 			} else {
 				state.RemoveResource(ctx)
 			}
+			r.refresh(ctx, m, state, d, false)
 		}
 		report(d, err)
 		return
@@ -250,11 +252,23 @@ func (r *activationResource) Read(ctx context.Context, req resource.ReadRequest,
 	if d.HasError() {
 		return
 	}
-	if !known(m.Version) && known(m.OperationID) {
+	if !known(m.Version) {
+		if !known(m.OperationID) || !known(m.PlanDigest) || !known(m.DefinitionDigest) || !known(m.Bot) {
+			d.AddError("Incomplete activation receipt", "Check the selected pipeline version and import its metadata before continuing.")
+			return
+		}
 		loc := client.OrgPath(r.client.OrganizationID, "operations", m.OperationID.ValueString())
 		if err := r.client.Wait(ctx, service, loc); err != nil {
-			report(d, err)
-			return
+			// A failed installation can still select the reviewed version and
+			// fence the previous grants. Operations can also expire. In either
+			// case refresh verifies the exact plan, definition and bot.
+			var terminal *client.OperationError
+			var api *client.Error
+			if !errors.As(err, &terminal) && !(errors.As(err, &api) && api.StatusCode == 404 && api.Code == "not_found") {
+				report(d, err)
+				return
+			}
+			d.AddWarning("Activation operation could not be confirmed", err.Error()+". Checking the selected version against the reviewed plan. No activation was retried.")
 		}
 	}
 	r.refresh(ctx, &m, &resp.State, d, true)

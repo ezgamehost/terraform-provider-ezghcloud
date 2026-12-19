@@ -214,3 +214,50 @@ func TestOpenTofuLakeActivationFences(t *testing.T) {
 		t.Fatalf("changed live version: %v", f.changes)
 	}
 }
+
+func TestOpenTofuLakeFailedSelection(t *testing.T) {
+	cli := newTofu(t)
+	f, base := newReview(t)
+	// Lake may already have selected the reviewed version and fenced old
+	// grants when the operation reaches a terminal failure.
+	f.Lock()
+	f.extra = func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if !f.reviewRoute(w, r, body) {
+			return false
+		}
+		if r.Method == "POST" && r.URL.Path == pipelinePath+"/activate" {
+			f.live["status"], f.versions[0]["status"] = "failed", "failed"
+			for _, op := range f.ops {
+				op["status"] = "failed"
+				op["error"] = object{"code": "activation_incomplete", "message": "sensitive SQL"}
+			}
+		}
+		return true
+	}
+	f.Unlock()
+	approved := hash([]byte("plan1"))
+	cli.write(t, base+fmt.Sprintf(activateConfig, approved))
+	cli.refuses(t, "activation_incomplete", "apply", "-no-color", "-auto-approve")
+	state := cli.run(t, "state", "pull")
+	var receipt struct {
+		Resources []struct {
+			Instances []struct{ Attributes object }
+		}
+	}
+	if json.Unmarshal([]byte(state), &receipt) != nil || len(receipt.Resources) != 1 || len(receipt.Resources[0].Instances) != 1 {
+		t.Fatal("missing receipt for the selected version")
+	}
+	got := receipt.Resources[0].Instances[0].Attributes
+	if got["plan_digest"] != approved || got["active"] != true || got["status"] != "failed" || got["version"] != float64(1) {
+		t.Fatalf("unexpected failed selection: active=%v status=%v version=%v", got["active"], got["status"], got["version"])
+	}
+	if strings.Contains(state, "sensitive SQL") {
+		t.Fatal("operation detail entered state")
+	}
+	cli.run(t, "destroy", "-auto-approve")
+	f.Lock()
+	defer f.Unlock()
+	if f.activations != 1 || f.reads != 0 || f.live["activeVersion"] != 1 {
+		t.Fatal("unexpected activation retry, deactivation or content read")
+	}
+}
