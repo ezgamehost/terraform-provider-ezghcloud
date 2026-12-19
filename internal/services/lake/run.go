@@ -2,7 +2,6 @@ package lake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
@@ -102,19 +101,11 @@ type checkView struct {
 // Keep the shared list client's signed cursor handling and project only the
 // known metadata fields from every page. No review endpoint is involved.
 func runItems[T any](ctx context.Context, c *client.Client, route string) ([]T, error) {
-	rows, err := c.List(ctx, service, route)
-	if err != nil {
-		return nil, err
+	rows, err := client.ListAs[T](ctx, c, service, route)
+	if err == nil && rows == nil {
+		rows = []T{}
 	}
-	if len(rows) == 0 {
-		return []T{}, nil
-	}
-	var items []T
-	data, err := json.Marshal(rows)
-	if err != nil || json.Unmarshal(data, &items) != nil {
-		return nil, errors.New("the Lake API returned invalid run details")
-	}
-	return items, nil
+	return rows, err
 }
 
 func getRun(ctx context.Context, c *client.Client, b identity, id string) (*runView, error) {

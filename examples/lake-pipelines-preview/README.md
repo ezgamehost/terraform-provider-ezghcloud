@@ -19,6 +19,10 @@ The test builds the plugin, supplies a development override for `tf.ezghcloud.co
 
 The main example uses `daily-sales.json`. The other files illustrate object drops, Kafka and a database mirror. Each definition belongs to its own pipeline. Keep credentials and samples out of definitions. Inline `definition` retains SQL in state. Sensitive configuration and authorized diagnostics may also be retained in state, so protect plans, state and backups.
 
+## Inspect existing pipelines
+
+Use `data.ezghcloud_lake_pipelines` with a project ID and optional `engine` and `source` values, for example `warehouseSql` and `objectDrops`. Both filters apply locally across all pages. The list requires `lake.pipelines.list`. Use `data.ezghcloud_lake_pipeline`, `data.ezghcloud_lake_pipeline_version` and `data.ezghcloud_lake_pipeline_run` with `lake.pipelines.get` to inspect metadata, steps and checks. These lookups never request definitions or review samples.
+
 ## Import existing resources
 
 Use slash-separated IDs. Omit the private creation scope when importing a Lake connection. A pipeline can be imported with only `project_id` for metadata management.

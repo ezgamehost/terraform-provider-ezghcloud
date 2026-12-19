@@ -97,3 +97,12 @@ func TestLakePipelineReviewPreview(t *testing.T) {
 func TestWarehouseExecutionProfilePreview(t *testing.T) {
 	checkPreviewResource(t, "warehouse_execution_profile", "user", "secret_id", "secret_version", "secret_field", "connections", "objects")
 }
+
+func TestLakePipelineListPreview(t *testing.T) {
+	for _, gate := range []string{"", "1"} {
+		s := pipelineSchema(t, gate)
+		if (s.DataSourceSchemas["ezghcloud_lake_pipelines"] != nil) != (gate == "1") || s.ResourceSchemas["ezghcloud_lake_pipelines"] != nil {
+			t.Errorf("pipeline list exposure with gate %q", gate)
+		}
+	}
+}

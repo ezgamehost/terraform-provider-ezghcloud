@@ -265,7 +265,14 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 func (c *Client) List(ctx context.Context, service, path string) ([]map[string]any, error) {
-	var rows []map[string]any
+	return ListAs[map[string]any](ctx, c, service, path)
+}
+
+// ListAs follows the same signed cursors while decoding directly into a
+// caller's metadata projection. In particular, int64 versions never pass
+// through a float64 or a second JSON encoding.
+func ListAs[T any](ctx context.Context, c *Client, service, path string) ([]T, error) {
+	var rows []T
 	seen := map[string]bool{}
 	for {
 		resp, err := c.Do(ctx, service, http.MethodGet, path, nil)
@@ -273,8 +280,8 @@ func (c *Client) List(ctx context.Context, service, path string) ([]map[string]a
 			return nil, err
 		}
 		var page struct {
-			Items      []map[string]any `json:"items"`
-			NextCursor *string          `json:"nextCursor"`
+			Items      []T     `json:"items"`
+			NextCursor *string `json:"nextCursor"`
 		}
 		if err = resp.Decode(&page); err != nil {
 			return nil, err
@@ -287,10 +294,6 @@ func (c *Client) List(ctx context.Context, service, path string) ([]map[string]a
 			return nil, errors.New("API list response omitted nextCursor")
 		}
 		if page.Items == nil {
-			var envelope map[string]json.RawMessage
-			if err = resp.Decode(&envelope); err != nil {
-				return nil, err
-			}
 			u, _ := url.Parse(path)
 			collection := u.Path[strings.LastIndex(u.Path, "/")+1:]
 			parts := strings.Split(collection, "-")
@@ -300,7 +303,7 @@ func (c *Client) List(ctx context.Context, service, path string) ([]map[string]a
 				}
 			}
 			key := strings.Join(parts, "")
-			data, ok := envelope[key]
+			data, ok := metadata[key]
 			if !ok {
 				return nil, fmt.Errorf("API list response omitted %s collection", key)
 			}

@@ -242,3 +242,23 @@ func TestRawJSONPreservesReviewedArtifact(t *testing.T) {
 		t.Fatal("invalid JSON not safely refused")
 	}
 }
+
+func TestTypedListPreservesIntegerAndRejectsRepeatedCursor(t *testing.T) {
+	type version struct{ Version int64 }
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("again") {
+			_, _ = w.Write([]byte(`{"versions":[],"nextCursor":"same"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"versions":[{"version":9007199254740993}],"nextCursor":null}`))
+	}))
+	defer s.Close()
+	c := New(Config{Endpoints: map[string]string{"lake": s.URL}})
+	items, err := ListAs[version](t.Context(), c, "lake", "/versions")
+	if err != nil || len(items) != 1 || items[0].Version != 9007199254740993 {
+		t.Fatalf("lost integer version: %v %v", items, err)
+	}
+	if _, err = ListAs[version](t.Context(), c, "lake", "/versions?again=1"); err == nil || !strings.Contains(err.Error(), "repeated") {
+		t.Fatalf("expected repeated cursor refusal, got %v", err)
+	}
+}

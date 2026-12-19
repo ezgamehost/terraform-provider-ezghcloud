@@ -64,6 +64,7 @@ func DataSources(preview bool) []func() datasource.DataSource {
 		out = append(out,
 			func() datasource.DataSource { return &catalogLookup{kind: connectionKind} },
 			func() datasource.DataSource { return &catalogLookup{kind: pipelineKind} },
+			func() datasource.DataSource { return &pipelineList{} },
 			func() datasource.DataSource { return &pipelineInspector{view: "plan"} },
 			func() datasource.DataSource { return &pipelineInspector{view: "version"} },
 			func() datasource.DataSource { return &pipelineInspector{view: "run"} },
