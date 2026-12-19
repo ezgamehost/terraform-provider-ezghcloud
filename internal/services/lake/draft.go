@@ -253,6 +253,49 @@ func documentDigest(doc []byte) []byte {
 	return fmt.Appendf(nil, `"%x"`, sha256.Sum256(v))
 }
 
+type draftState interface {
+	GetKey(context.Context, string) ([]byte, diag.Diagnostics)
+}
+
+// Check the reviewed editable document before replacing or deleting it.
+// Metadata-only imports have no private precondition or readDefinition
+// requirement until the user explicitly supplies a definition.
+func (r *catalogResource) checkedDraft(ctx context.Context, m *pipelineModel, private draftState, writing bool, d *diag.Diagnostics) (string, []byte) {
+	encoded, ds := private.GetKey(ctx, draftFence)
+	d.Append(ds...)
+	priorContent, ds := private.GetKey(ctx, draftContent)
+	d.Append(ds...)
+	var expected string
+	if len(encoded) != 0 && (json.Unmarshal(encoded, &expected) != nil || !strongTag.MatchString(expected)) {
+		d.AddError("Invalid draft precondition", "Refresh the resource before modifying this pipeline.")
+	}
+	if d.HasError() {
+		return "", nil
+	}
+	if !writing && len(encoded) == 0 && len(priorContent) == 0 {
+		if known(m.File) || known(m.Definition) {
+			d.AddError("Missing draft precondition", "Refresh the managed definition before deleting this pipeline.")
+		}
+		return "", nil
+	}
+	current, err := r.client.Do(ctx, service, "GET", m.item(r.client, pipelineKind, "draft"), nil)
+	if err != nil {
+		report(d, err)
+		return "", nil
+	}
+	tag, err := readDraftResponse(current, m.Name.ValueString())
+	if err != nil {
+		report(d, err)
+		return "", nil
+	}
+	content := documentDigest(current.Body)
+	if expected != "" && tag != expected || len(priorContent) > 0 && !bytes.Equal(priorContent, content) {
+		report(d, errors.New("the draft changed after planning, refresh and review a new plan"))
+		return "", nil
+	}
+	return tag, content
+}
+
 func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipelineModel, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	s, d := &resp.State, &resp.Diagnostics
 	if !prior.Project.Equal(next.Project) {
@@ -281,29 +324,11 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		d.AddError("Pipeline name is immutable", "Create a separate pipeline to change its name.")
 		return
 	}
-	encoded, ds := req.Private.GetKey(ctx, draftFence)
-	d.Append(ds...)
-	priorContent, ds := req.Private.GetKey(ctx, draftContent)
-	d.Append(ds...)
-	var expected string
-	if len(encoded) != 0 && (json.Unmarshal(encoded, &expected) != nil || !strongTag.MatchString(expected)) {
-		d.AddError("Invalid draft precondition", "Refresh the resource before updating this draft.")
-		return
-	}
+	tag, currentContent := r.checkedDraft(ctx, prior, req.Private, true, d)
 	if d.HasError() {
 		return
 	}
 	p := prior.item(r.client, pipelineKind, "draft")
-	current, err := r.client.Do(ctx, service, "GET", p, nil)
-	if err != nil {
-		report(d, err)
-		return
-	}
-	tag, err := readDraftResponse(current, name)
-	if err != nil {
-		report(d, err)
-		return
-	}
 	// Read the metadata AFTER the ETag. A change since the reviewed plan
 	// must not inherit our approval just because we fetched a fresh tag.
 	// A subsequent edit is fenced by the exact If-Match on the PUT.
@@ -312,8 +337,7 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		report(d, err)
 		return
 	}
-	currentContent := documentDigest(current.Body)
-	if expected != "" && tag != expected || len(priorContent) > 0 && !bytes.Equal(priorContent, currentContent) || !prior.matchesDraft(live) {
+	if !prior.matchesDraft(live) {
 		report(d, errors.New("the draft changed after planning, refresh and review a new plan"))
 		return
 	}
@@ -359,7 +383,7 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		report(d, errors.New("the draft changed during reconciliation, refresh and create a new plan"))
 		return
 	}
-	encoded, _ = json.Marshal(newTag)
+	encoded, _ := json.Marshal(newTag)
 	d.Append(resp.Private.SetKey(ctx, draftFence, encoded)...)
 	d.Append(resp.Private.SetKey(ctx, draftContent, desired)...)
 	next.DraftDigest = types.StringNull()

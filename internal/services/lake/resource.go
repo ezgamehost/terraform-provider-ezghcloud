@@ -321,6 +321,10 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 			report(d, errors.New("the pipeline changed after planning, refresh and review its active version before deletion"))
 			return
 		}
+		r.checkedDraft(ctx, t, req.Private, false, d)
+		if d.HasError() {
+			return
+		}
 		event = "DeletePipeline"
 	}
 	if t, ok := m.(*connectionModel); ok {

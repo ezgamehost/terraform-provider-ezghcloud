@@ -318,10 +318,11 @@ data "ezghcloud_lake_pipeline" "metadata" {
 `)
 	cli.run(t, "import", "-input=false", draftResource, org+"/"+project+"/"+pipelineID)
 	cli.run(t, "plan", "-detailed-exitcode")
+	cli.run(t, "destroy", "-auto-approve")
 	f.Lock()
 	defer f.Unlock()
-	if f.reads != 0 || len(f.changes) > 0 {
-		t.Fatal("metadata management read or modified private data")
+	if f.reads != 0 || !reflect.DeepEqual(f.changes, []string{"DELETE " + pipelinePath}) {
+		t.Fatal("metadata management requested the draft or made unplanned changes")
 	}
 }
 
@@ -366,5 +367,8 @@ func TestOpenTofuLakeDraftOrder(t *testing.T) {
 		t.Errorf("expected a single explicit reconciliation of node order, got %v", f.changes)
 	}
 	f.Unlock()
+	cli.run(t, "plan", "-destroy", "-out=destroy.tfplan")
+	reorder()
+	cli.refuses(t, "changed after planning", "apply", "-no-color", "destroy.tfplan")
 	cli.run(t, "destroy", "-auto-approve")
 }
