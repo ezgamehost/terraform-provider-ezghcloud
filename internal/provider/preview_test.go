@@ -93,3 +93,7 @@ func TestLakePipelineReviewPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestWarehouseExecutionProfilePreview(t *testing.T) {
+	checkPreviewResource(t, "warehouse_execution_profile", "user", "secret_id", "secret_version", "secret_field", "connections", "objects")
+}
