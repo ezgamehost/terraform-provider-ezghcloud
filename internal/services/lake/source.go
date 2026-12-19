@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,11 +17,10 @@ var (
 
 // Only accept specific, credential-free options for the selected producer.
 // Never include a private selector or option value in a diagnostic.
-func validateSource(producer, selector, start, format string, options map[string]string) error {
+func validateSource(producer, selector, start, format string, fields, options map[string]string) error {
 	switch producer {
 	case "objects":
-		if selector == "" || len(selector) > 1024 || strings.ContainsAny(selector, "\x00\r\n*?") || strings.Contains("/"+selector+"/", "/../") ||
-			(start != "existingAndFuture" && start != "futureOnly") {
+		if !validObjectPrefix(selector) || (start != "existingAndFuture" && start != "futureOnly") {
 			return errors.New("Use an exact object prefix and start existingAndFuture or futureOnly.")
 		}
 		switch format {
@@ -73,14 +73,28 @@ func validateSource(producer, selector, start, format string, options map[string
 			}
 		}
 	case "hostedqueues":
-		return validateKafka(selector, start, format, options)
+		return validateKafka(selector, start, format, fields, options)
 	default:
 		return errors.New("Select a supported producer.")
 	}
 	return nil
 }
 
-func validateKafka(selector, start, format string, o map[string]string) error {
+func validObjectPrefix(s string) bool {
+	const reserved = "ezgh-lake/"
+	if s == "" || len(s) > 1024 || strings.ContainsAny(s, "\x00\r\n\\*?[]") ||
+		strings.HasPrefix(s, "/") || strings.HasPrefix(s, reserved) || strings.HasPrefix(reserved, s) {
+		return false
+	}
+	for _, part := range strings.Split(s, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validateKafka(selector, start, format string, fields, o map[string]string) error {
 	if !topicName.MatchString(selector) || selector == "." || selector == ".." || (format != "json" && format != "text" && format != "keyedJson") {
 		return errors.New("Use an exact Kafka topic and json, text or keyedJson format.")
 	}
@@ -96,14 +110,23 @@ func validateKafka(selector, start, format string, o map[string]string) error {
 			return errors.New("Supply a JSON map of partitions to decimal-string offsets.")
 		}
 		for p, v := range offsets {
-			if !counter.MatchString(p) || !counter.MatchString(v) {
+			_, partErr := strconv.ParseInt(p, 10, 32)
+			_, offsetErr := strconv.ParseInt(v, 10, 64)
+			if partErr != nil || offsetErr != nil || !counter.MatchString(p) || !counter.MatchString(v) {
 				return errors.New("Specify nonnegative partition numbers and offsets.")
 			}
 		}
 	default:
 		return errors.New("Start at earliestRetained, latest, timestamp or offsets.")
 	}
+	if format == "keyedJson" && o["keyField"] == "" {
+		return errors.New("Specify a keyField for keyedJson.")
+	}
+	mapped := map[string]bool{}
 	for k, v := range o {
+		if len(v) > 65536 || strings.ContainsRune(v, 0) {
+			return errors.New("Specify valid Kafka options of up to 65536 bytes.")
+		}
 		switch k {
 		case "newPartitions":
 			if v != "earliestRetained" && v != "block" {
@@ -118,9 +141,37 @@ func validateKafka(selector, start, format string, o map[string]string) error {
 				return errors.New("Only supply an option for the selected Kafka start.")
 			}
 		default:
-			if (k != "keyField" && k != "valueField" && k != "timestampField" && !(strings.HasPrefix(k, "header.") && len(k) > 7 && len(k) <= 128)) || !namePattern.MatchString(v) {
-				return errors.New("Use supported Kafka mapping options and lowercase field names.")
+			typ := fields[v]
+			good := false
+			switch k {
+			case "keyField":
+				good = typ == "string" || typ == "long" || typ == "int"
+			case "timestampField":
+				good = typ == "timestamptz"
+			case "valueField":
+				good = format == "text" && typ == "string"
+			default:
+				good = strings.HasPrefix(k, "header.") && len(k) > 7 && len(k) <= 128 && !strings.ContainsAny(k, "\r\n\x00") && typ == "string"
 			}
+			if !good || mapped[v] {
+				return errors.New("Map each supported Kafka option to a distinct required field of the matching type.")
+			}
+			mapped[v] = true
+		}
+	}
+	if format == "text" {
+		// A single remaining string field can receive the value implicitly.
+		hasValue := o["valueField"] != ""
+		for field, typ := range fields {
+			if !mapped[field] {
+				if hasValue || typ != "string" {
+					return errors.New("Map all text fields and exactly one string value.")
+				}
+				hasValue = true
+			}
+		}
+		if !hasValue {
+			return errors.New("Provide one string value for a text message.")
 		}
 	}
 	return nil

@@ -230,7 +230,7 @@ func (m *connectionModel) validate(ctx context.Context, creating bool, d *diag.D
 			break
 		}
 	}
-	if err := validateSource(p, m.Selector.ValueString(), m.Start.ValueString(), m.Format.ValueString(), options); err != nil {
+	if err := validateSource(p, m.Selector.ValueString(), m.Start.ValueString(), m.Format.ValueString(), fields, options); err != nil {
 		invalid(err.Error())
 	}
 	if p == "databases" && !m.Format.IsNull() {
