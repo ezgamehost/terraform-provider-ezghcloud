@@ -321,3 +321,47 @@ data "ezghcloud_lake_pipeline" "metadata" {
 		t.Fatal("metadata management read or modified private data")
 	}
 }
+
+func TestOpenTofuLakeDraftOrder(t *testing.T) {
+	cli := newTofu(t)
+	f, base := newDraft(t)
+	file, raw := example(t, "daily-sales")
+	first := base + fmt.Sprintf(draftConfig, file, hash(raw))
+	cli.write(t, first)
+	cli.run(t, "apply", "-auto-approve")
+	var original object
+	if err := json.Unmarshal(raw, &original); err != nil {
+		t.Fatal(err)
+	}
+	nodes := original["nodes"].([]any)
+	nodes[0], nodes[1] = nodes[1], nodes[0]
+	reordered, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reorder := func() {
+		// Lake hashes nodes by ID but preserves their editable order.
+		f.Lock()
+		defer f.Unlock()
+		f.document = reordered
+		f.tag = `"different-order"`
+	}
+	next := bytes.Replace(raw, []byte("0 6 * * *"), []byte("0 9 * * *"), 1)
+	v2 := filepath.Join(cli.dir, "next.json")
+	if err := os.WriteFile(v2, next, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli.write(t, base+fmt.Sprintf(draftConfig, v2, hash(next)))
+	cli.run(t, "plan", "-refresh=false", "-out=edit.tfplan")
+	reorder()
+	cli.refuses(t, "changed after planning", "apply", "-no-color", "edit.tfplan")
+	cli.write(t, first)
+	cli.run(t, "apply", "-auto-approve")
+	cli.run(t, "plan", "-detailed-exitcode")
+	f.Lock()
+	if !bytes.Equal(f.document, raw) || !reflect.DeepEqual(f.changes, []string{"POST " + root + "/pipelines", "PUT " + pipelinePath + "/draft"}) {
+		t.Errorf("expected a single explicit reconciliation of node order, got %v", f.changes)
+	}
+	f.Unlock()
+	cli.run(t, "destroy", "-auto-approve")
+}

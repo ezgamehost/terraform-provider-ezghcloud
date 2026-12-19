@@ -100,13 +100,19 @@ func stringValues(ctx context.Context, values []string, d *diag.Diagnostics) typ
 	return l
 }
 
+func (m *pipelineModel) unlinkArtifact(d *diag.Diagnostics) {
+	if known(m.Definition) || known(m.File) {
+		m.File, m.SHA256, m.Definition = types.StringNull(), types.StringNull(), types.StringNull()
+		d.AddWarning("Pipeline draft changed outside Terraform", "Review the current draft and the configured definition before reconciling this change.")
+	}
+}
+
 func (m *pipelineModel) readPipeline(ctx context.Context, v *record, d *diag.Diagnostics) {
 	// Never recover SQL from the API into state. An out-of-band edit must
 	// disassociate the old local file or inline string from the new digest
 	// so Terraform shows the proposed reconciliation during the next plan.
-	if known(m.DraftDigest) && m.DraftDigest.ValueString() != v.DraftDigest && (known(m.Definition) || known(m.File)) {
-		m.File, m.SHA256, m.Definition = types.StringNull(), types.StringNull(), types.StringNull()
-		d.AddWarning("Pipeline draft changed outside Terraform", "Review the current draft and the configured definition before reconciling this change.")
+	if known(m.DraftDigest) && m.DraftDigest.ValueString() != v.DraftDigest {
+		m.unlinkArtifact(d)
 	}
 	m.CreatedAt, m.UpdatedAt = types.StringValue(v.CreatedAt), types.StringValue(v.UpdatedAt)
 	m.DraftDigest = types.StringValue(v.DraftDigest)

@@ -16,7 +16,6 @@ import (
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -86,7 +85,10 @@ func (m *pipelineModel) document() (json.RawMessage, string, error) {
 	return raw, name, err
 }
 
-const draftFence = "draft_etag"
+const (
+	draftFence   = "draft_etag"
+	draftContent = "draft_content_sha256"
+)
 
 func (m *pipelineModel) writes(prior *pipelineModel) bool {
 	return (!m.File.IsNull() || !m.Definition.IsNull()) && (!m.File.Equal(prior.File) || !m.Definition.Equal(prior.Definition) || !m.SHA256.Equal(prior.SHA256))
@@ -131,7 +133,8 @@ func draftPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resour
 	}
 }
 
-func (r *catalogResource) createDraft(ctx context.Context, m *pipelineModel, s *tfsdk.State, d *diag.Diagnostics) {
+func (r *catalogResource) createDraft(ctx context.Context, m *pipelineModel, resp *resource.CreateResponse) {
+	s, d := &resp.State, &resp.Diagnostics
 	doc, name, err := m.document()
 	if err != nil {
 		d.AddError("Invalid pipeline definition", err.Error())
@@ -166,6 +169,7 @@ func (r *catalogResource) createDraft(ctx context.Context, m *pipelineModel, s *
 		return
 	}
 	d.Append(s.Set(ctx, m)...)
+	d.Append(resp.Private.SetKey(ctx, draftContent, documentDigest(doc))...)
 }
 
 func readDraftResponse(out *client.Response, name string) (string, error) {
@@ -183,11 +187,17 @@ func readDraftResponse(out *client.Response, name string) (string, error) {
 	return tag, nil
 }
 
-// Compare the complete JSON document, including all array positions and
-// exact number tokens. An import can attach a matching artifact without PUT.
-func sameDefinition(a, b []byte) bool {
-	x, y := jsontext.Value(bytes.Clone(a)), jsontext.Value(bytes.Clone(b))
-	return x.Format(jsontext.ReorderRawObjects(true)) == nil && y.Format(jsontext.ReorderRawObjects(true)) == nil && bytes.Equal(x, y)
+// Lake's draftDigest ignores node order. Hash the complete editable document
+// as well, preserving array positions and exact number tokens while allowing
+// object keys and whitespace to change. This also protects a saved plan
+// created without a refresh after POST, which returns no draft ETag.
+func documentDigest(doc []byte) []byte {
+	v := jsontext.Value(bytes.Clone(doc))
+	if v.Format(jsontext.ReorderRawObjects(true)) != nil {
+		return nil
+	}
+	// Private state expects a JSON value.
+	return fmt.Appendf(nil, `"%x"`, sha256.Sum256(v))
 }
 
 func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipelineModel, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -204,6 +214,7 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 	if !next.writes(prior) {
 		if next.Definition.IsNull() && next.File.IsNull() {
 			d.Append(resp.Private.SetKey(ctx, draftFence, nil)...)
+			d.Append(resp.Private.SetKey(ctx, draftContent, nil)...)
 		}
 		noWrite()
 		return
@@ -218,6 +229,8 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		return
 	}
 	encoded, ds := req.Private.GetKey(ctx, draftFence)
+	d.Append(ds...)
+	priorContent, ds := req.Private.GetKey(ctx, draftContent)
 	d.Append(ds...)
 	var expected string
 	if len(encoded) != 0 && (json.Unmarshal(encoded, &expected) != nil || !strongTag.MatchString(expected)) {
@@ -246,11 +259,18 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		report(d, err)
 		return
 	}
-	if expected != "" && tag != expected || !prior.matchesDraft(live) {
+	currentContent := documentDigest(current.Body)
+	if expected != "" && tag != expected || len(priorContent) > 0 && !bytes.Equal(priorContent, currentContent) || !prior.matchesDraft(live) {
 		report(d, errors.New("the draft changed after planning, refresh and review a new plan"))
 		return
 	}
-	if sameDefinition(doc, current.Body) {
+	desired := documentDigest(doc)
+	if len(desired) == 0 {
+		report(d, errors.New("cannot validate the editable pipeline document"))
+		return
+	}
+	if bytes.Equal(desired, currentContent) {
+		d.Append(resp.Private.SetKey(ctx, draftContent, desired)...)
 		encoded, _ := json.Marshal(tag)
 		d.Append(resp.Private.SetKey(ctx, draftFence, encoded)...)
 		noWrite()
@@ -266,7 +286,7 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		report(d, err)
 		return
 	}
-	if !sameDefinition(doc, saved.Body) {
+	if !bytes.Equal(desired, documentDigest(saved.Body)) {
 		report(d, errors.New("Lake did not return the requested draft, refresh and compare the current definition"))
 		return
 	}
@@ -282,12 +302,13 @@ func (r *catalogResource) updateDraft(ctx context.Context, next, prior *pipeline
 		report(d, err)
 		return
 	}
-	if latest, err := readDraftResponse(confirm, name); err != nil || latest != newTag || !sameDefinition(doc, confirm.Body) {
+	if latest, err := readDraftResponse(confirm, name); err != nil || latest != newTag || !bytes.Equal(desired, documentDigest(confirm.Body)) {
 		report(d, errors.New("the draft changed during reconciliation, refresh and create a new plan"))
 		return
 	}
 	encoded, _ = json.Marshal(newTag)
 	d.Append(resp.Private.SetKey(ctx, draftFence, encoded)...)
+	d.Append(resp.Private.SetKey(ctx, draftContent, desired)...)
 	next.DraftDigest = types.StringNull()
 	if err = fill(ctx, r.client, next, updated, d); err != nil {
 		report(d, err)
@@ -311,6 +332,14 @@ func (r *catalogResource) readDraftFence(ctx context.Context, m *pipelineModel, 
 		report(&resp.Diagnostics, err)
 		return
 	}
+	old, ds := resp.Private.GetKey(ctx, draftContent)
+	resp.Diagnostics.Append(ds...)
+	current := documentDigest(out.Body)
+	if len(old) > 0 && !bytes.Equal(old, current) {
+		m.unlinkArtifact(&resp.Diagnostics)
+		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+	}
 	encoded, _ := json.Marshal(tag)
 	resp.Diagnostics.Append(resp.Private.SetKey(ctx, draftFence, encoded)...)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, draftContent, current)...)
 }

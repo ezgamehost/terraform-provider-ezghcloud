@@ -68,7 +68,7 @@ func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest
 	defer cancel()
 	if t, ok := m.(*pipelineModel); ok {
 		if !d.HasError() {
-			r.createDraft(ctx, t, &resp.State, d)
+			r.createDraft(ctx, t, resp)
 		}
 		return
 	}
