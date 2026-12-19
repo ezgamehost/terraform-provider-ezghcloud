@@ -101,5 +101,23 @@ func TestOpenTofuLakeTablePolicy(t *testing.T) {
 	f.objects[table]["writerGeneration"] = 3
 	f.Unlock()
 	cli.refuses(t, "writer generation changed", "apply", "-no-color", "delete.tfplan")
-	cli.run(t, "destroy", "-auto-approve", "-input=false")
+	writer := func(owner any, generation int) {
+		f.Lock()
+		defer f.Unlock()
+		o := f.objects[table]
+		o["writerStatus"], o["writerPipelineId"], o["writerGeneration"] = "unmaintained", owner, generation
+		if owner != nil {
+			o["writerStatus"] = "managed"
+		}
+	}
+	// Releasing the planned owner is expected. A second owner claiming,
+	// publishing and releasing the table also leaves it unmaintained.
+	writer(pipelineID, 3)
+	cli.run(t, "plan", "-destroy", "-out=changed.tfplan", "-input=false")
+	writer(nil, 5)
+	cli.refuses(t, "writer generation changed", "apply", "-no-color", "changed.tfplan")
+	writer(pipelineID, 5)
+	cli.run(t, "plan", "-destroy", "-out=released.tfplan", "-input=false")
+	writer(nil, 6)
+	cli.run(t, "apply", "-input=false", "released.tfplan")
 }

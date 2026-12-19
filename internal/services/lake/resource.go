@@ -335,14 +335,18 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 			report(d, errors.New("cannot confirm that the table is free of pipeline writers, remove any binding explicitly before destroying the table"))
 			return
 		}
-		// A table that was free at plan time can be claimed, written to
-		// and released again before this delete. Recheck its generation.
-		// A plan that explicitly removes the known writer first is allowed
-		// to see the resulting unmaintained table here.
-		if before, ok := m.(*policyTableModel); ok && before.WriterPipelineID.IsNull() && known(before.WriterGeneration) &&
-			before.WriterGeneration.ValueInt64() != v.WriterGeneration {
-			report(d, errors.New("the table writer generation changed after planning, refresh and review its outputs before deletion"))
-			return
+		// Lake increments the generation exactly once when a writer releases
+		// the table. Allow removal of the planned writer, but never a second
+		// claim and release that leaves the table looking free again.
+		if before, ok := m.(*policyTableModel); ok && known(before.WriterGeneration) {
+			want := before.WriterGeneration.ValueInt64()
+			if known(before.WriterPipelineID) {
+				want++
+			}
+			if want != v.WriterGeneration {
+				report(d, errors.New("the table writer generation changed after planning, refresh and review its outputs before deletion"))
+				return
+			}
 		}
 		if known(t.Mode) && t.Mode.ValueString() != v.StorageMode {
 			report(d, errors.New("the Lake storage mode changed, refresh before destroying the table"))
