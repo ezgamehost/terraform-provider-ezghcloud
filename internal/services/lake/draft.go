@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -38,19 +39,71 @@ func (m *pipelineModel) validateConfig(d *diag.Diagnostics) {
 }
 
 func definitionName(raw []byte) (string, error) {
-	// The service owns the typed graph and its validation. Check the
-	// envelope and duplicate members here without echoing any input.
+	// Lake owns graph semantics. Validate the wire envelope and references
+	// locally, without echoing any input into diagnostics.
 	var header struct {
-		FormatVersion int              `json:"formatVersion"`
-		Name          string           `json:"name"`
-		Bot           string           `json:"runAsBotId"`
-		Nodes         []jsontext.Value `json:"nodes"`
+		FormatVersion int                         `json:"formatVersion"`
+		Name          string                      `json:"name"`
+		Bot           string                      `json:"runAsBotId"`
+		Trigger       jsontext.Value              `json:"trigger"`
+		Budget        jsontext.Value              `json:"budget"`
+		Nodes         []map[string]jsontext.Value `json:"nodes"`
 	}
 	if len(raw) == 0 || len(raw) > maxDefinition || jsonv2.Unmarshal(raw, &header) != nil || header.FormatVersion != 1 ||
-		!pipelineName.MatchString(header.Name) || !validID(header.Bot, "bot") || len(header.Nodes) == 0 || len(header.Nodes) > 32 {
-		return "", errors.New("Use one valid, duplicate-free version 1 JSON definition up to 1 MiB with a name, bot and 1 to 32 steps.")
+		!pipelineName.MatchString(header.Name) || !validID(header.Bot, "bot") || header.Trigger.Kind() != '{' || header.Budget.Kind() != '{' ||
+		len(header.Nodes) == 0 || len(header.Nodes) > 32 {
+		return "", errors.New("Use one valid, duplicate-free version 1 JSON definition up to 1 MiB with a name, bot, trigger, budget and 1 to 32 steps.")
+	}
+	refs := map[string]string{"tableId": "ltb", "quarantineTableId": "ltb", "connectionId": "lpc", "warehouseId": "whs", "executionProfileId": "wep", "appId": "wfa", "workloadBotId": "bot"}
+	for _, node := range header.Nodes {
+		if node["id"].Kind() != '"' || node["kind"].Kind() != '"' {
+			return "", errors.New("Every pipeline step needs an ID and kind.")
+		}
+		for key, prefix := range refs {
+			var id string
+			if value, ok := node[key]; ok && (jsonv2.Unmarshal(value, &id) != nil || !validID(id, prefix)) {
+				return "", fmt.Errorf("Use a prefixed %s_ ID for %s.", prefix, key)
+			}
+		}
+	}
+	if err := checkDefinitionFields(raw); err != nil {
+		return "", err
 	}
 	return header.Name, nil
+}
+
+// Check decoded member names, including escaped keys, without inspecting SQL
+// or treating a column named "token" as a secret. Only a real node projection
+// can map such a column to a Lake type. No values are copied into errors.
+func checkDefinitionFields(raw []byte) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := dec.ReadToken()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil || tok.Kind() == 'n' || dec.StackDepth() > 32 {
+			return errors.New("Omit optional fields instead of using null and keep the definition within 32 levels.")
+		}
+		if tok.Kind() != '"' {
+			continue
+		}
+		kind, n := dec.StackIndex(dec.StackDepth())
+		if kind != '{' || n%2 == 0 {
+			continue
+		}
+		key := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(tok.String()), "-", ""), "_", "")
+		switch key {
+		case "password", "credentials", "credential", "token", "secret", "secretvalue", "authorization", "apikey", "accesstoken", "clientsecret", "secretaccesskey", "privatekey", "connectionstring", "accesskey", "refreshtoken":
+			parent := dec.StackPointer().Parent()
+			if parent.Parent().Parent() == "/nodes" && (parent.LastToken() == "requiredFields" || parent.LastToken() == "optionalFields") {
+				if value, err := dec.ReadToken(); err == nil && value.Kind() == '"' && validType(value.String()) {
+					continue
+				}
+			}
+			return errors.New("Remove credential fields from the definition. Use a pipeline connection or Warehouse execution profile.")
+		}
+	}
 }
 
 func (m *pipelineModel) document() (json.RawMessage, string, error) {

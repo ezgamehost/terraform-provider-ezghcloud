@@ -190,6 +190,7 @@ func TestAccLakePipelineInline(t *testing.T) {
   definition = <<JSON
 ` + string(raw) + "JSON\n}\n"
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: previewFactories(t), Steps: []resource.TestStep{
+		{Config: strings.Replace(cfg, `"kind":`, `"options":{"client_secret":"sensitive SQL"}, "kind":`, 1), PlanOnly: true, ExpectError: regexp.MustCompile("Remove credential fields")},
 		{Config: strings.Replace(cfg, `"formatVersion": 1`, `"formatVersion": 1, "formatVersion": 1`, 1), PlanOnly: true, ExpectError: regexp.MustCompile("Invalid pipeline definition")},
 		{Config: strings.Replace(cfg, "  definition =", "  definition_file = \"input.json\"\n  definition =", 1), PlanOnly: true, ExpectError: regexp.MustCompile("Choose one")},
 		{Config: cfg, Check: resource.TestCheckResourceAttr(draftResource, "name", "order-drops")},
@@ -223,6 +224,8 @@ func TestOpenTofuLakeDraftFences(t *testing.T) {
 		}
 		cli.write(t, base+fmt.Sprintf(draftConfig, file, hash(contents)))
 	}
+	configure(bytes.Replace(raw, []byte(`"kind":`), []byte(`"options":{"passWord":"sensitive SQL"}, "kind":`), 1))
+	cli.refuses(t, "Remove credential fields", "plan", "-no-color")
 	configure(raw)
 	cli.run(t, "plan", "-out=create.tfplan")
 	next := bytes.Replace(raw, []byte("0 6 * * *"), []byte("0 9 * * *"), 1)
