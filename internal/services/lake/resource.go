@@ -324,7 +324,7 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 		event = "DeletePipeline"
 	}
 	if t, ok := m.(*connectionModel); ok {
-		if !t.matches(v) || v.SubscriptionCount == nil || *v.SubscriptionCount != 0 {
+		if !t.sameGrant(v) || v.SubscriptionCount == nil || *v.SubscriptionCount != 0 {
 			report(d, errors.New("the pipeline connection changed or is still bound, refresh and remove its subscriptions before deleting it"))
 			return
 		}

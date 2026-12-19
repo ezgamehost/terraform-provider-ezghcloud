@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -95,6 +96,12 @@ func (m *connectionModel) matches(v *record) bool {
 	return m.Producer.ValueString() == v.Producer && m.ResourceID.ValueString() == v.ResourceID && m.Name.ValueString() == v.Name
 }
 
+// A saved plan predating another person's renewal must not overwrite or
+// delete that grant. The public metadata carries updatedAt, not an ETag.
+func (m *connectionModel) sameGrant(v *record) bool {
+	return m.matches(v) && m.UpdatedAt.ValueString() == v.UpdatedAt && m.Status.ValueString() == v.Status
+}
+
 func (m *connectionModel) create(ctx context.Context, d *diag.Diagnostics) map[string]any {
 	fields, options, ok := m.validate(ctx, true, d)
 	if !ok {
@@ -159,7 +166,8 @@ func (r *catalogResource) updateConnection(ctx context.Context, next, prior *con
 		report(d, err)
 		return
 	}
-	if !prior.matches(live) || live.Status != "blocked" && live.Status != "active" {
+	if !prior.sameGrant(live) ||
+		live.Status != "blocked" && live.Status != "active" && live.Status != "failed" {
 		report(d, errors.New("the pipeline connection changed or cannot be renewed in its current state, refresh and plan again"))
 		return
 	}
@@ -168,6 +176,12 @@ func (r *catalogResource) updateConnection(ctx context.Context, next, prior *con
 		err = r.await(ctx, out, "RenewPipelineConnection", next, state, d)
 	}
 	if err != nil {
+		var failed *client.OperationError
+		if errors.As(err, &failed) {
+			// A rejected renewal did not advance the local generation.
+			prior.OperationID = next.OperationID
+			d.Append(state.Set(ctx, prior)...)
+		}
 		report(d, err)
 		return
 	}

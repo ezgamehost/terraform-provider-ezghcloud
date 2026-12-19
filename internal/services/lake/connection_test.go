@@ -183,3 +183,60 @@ func TestAccLakeConnectionScopeDrift(t *testing.T) {
 		{Config: cfg, PreConfig: setChanged(false), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 	}})
 }
+
+func TestOpenTofuLakeRenewalFences(t *testing.T) {
+	cli := newTofu(t)
+	f := new(previewAPI)
+	defaultRoute := connectionRoute(f, dropsRequest())
+	changed, fail := false, false
+	f.route = func(w http.ResponseWriter, r *http.Request, b []byte) bool {
+		if r.Method == "GET" && r.URL.Path == connectionPath && changed {
+			v := publicItem(connectionID, "order-drops", "active")
+			v["updatedAt"] = "2026-12-18T12:30:00.000Z"
+			v["producer"], v["resourceId"] = "objects", customerID
+			v["subscriptionCount"], v["reservedBytes"], v["backlogBytes"] = 0, "0", "0"
+			v["oldestAt"], v["blockingCode"] = nil, nil
+			writeAPI(w, 200, v)
+			return true
+		}
+		ok := defaultRoute(w, r, b)
+		if ok && fail && r.Method == "POST" && r.URL.Path == connectionPath+"/renew" {
+			op := f.ops[w.Header().Get("Location")]
+			op["status"], op["error"] = "failed", object{"code": "source_changed", "message": "sensitive SQL"}
+		}
+		return ok
+	}
+	base := previewServer(t, f) + connectionConfig
+	cli.write(t, base)
+	cli.run(t, "apply", "-auto-approve")
+	cli.write(t, strings.Replace(base, "  start =", "  renewal_generation = 1\n  start =", 1))
+	cli.run(t, "plan", "-out=renew.tfplan")
+	f.Lock()
+	changed = true
+	f.Unlock()
+	cli.refuses(t, "connection changed", "apply", "-no-color", "renew.tfplan")
+	f.Lock()
+	fail = true
+	f.Unlock()
+	cli.refuses(t, "source_changed", "apply", "-no-color", "-auto-approve")
+	if s := cli.run(t, "state", "show", "-no-color", connectionResource); !regexp.MustCompile(`renewal_generation\s*=\s*0`).MatchString(s) {
+		t.Fatal("failed operation consumed the requested grant renewal")
+	}
+	f.Lock()
+	fail = false
+	f.Unlock()
+	cli.run(t, "apply", "-auto-approve")
+	cli.run(t, "plan", "-detailed-exitcode")
+	cli.run(t, "plan", "-destroy", "-out=delete.tfplan")
+	f.Lock()
+	changed = false
+	f.Unlock()
+	cli.refuses(t, "connection changed", "apply", "-no-color", "delete.tfplan")
+	cli.run(t, "destroy", "-auto-approve")
+	f.Lock()
+	defer f.Unlock()
+	want := []string{"POST " + root + "/pipeline-connections", "POST " + connectionPath + "/renew", "POST " + connectionPath + "/renew", "DELETE " + connectionPath}
+	if !reflect.DeepEqual(f.changes, want) {
+		t.Fatalf("unexpected changes %v", f.changes)
+	}
+}
