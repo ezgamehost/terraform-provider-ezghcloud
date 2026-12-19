@@ -95,5 +95,11 @@ func TestOpenTofuLakeTablePolicy(t *testing.T) {
 	cli.run(t, "state", "rm", tableResource)
 	cli.run(t, "import", "-input=false", tableResource, org+"/"+project+"/"+tableID)
 	cli.run(t, "plan", "-detailed-exitcode", "-input=false")
+	cli.run(t, "plan", "-destroy", "-out=delete.tfplan", "-input=false")
+	// Another pipeline can take and release this target before apply.
+	f.Lock()
+	f.objects[table]["writerGeneration"] = 3
+	f.Unlock()
+	cli.refuses(t, "writer generation changed", "apply", "-no-color", "delete.tfplan")
 	cli.run(t, "destroy", "-auto-approve", "-input=false")
 }
