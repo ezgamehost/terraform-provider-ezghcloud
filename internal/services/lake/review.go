@@ -51,6 +51,9 @@ func (l *pipelineInspector) Schema(_ context.Context, _ datasource.SchemaRequest
 	}
 	resp.Schema.Attributes = a
 	switch l.view {
+	case "run":
+		resp.Schema.Description = "Read an existing run, its steps and its checks using lake.pipelines.get. This never starts work or retrieves samples."
+		runSchema(a)
 	case "version":
 		resp.Schema.Description = "Metadata for one immutable version. Requires lake.pipelines.get. Does not fetch its definition."
 		a["version"] = lookup.Int64Attribute{Required: true, Description: "Positive version number."}
@@ -108,6 +111,13 @@ func (l *pipelineInspector) Read(ctx context.Context, req datasource.ReadRequest
 	var m any
 	var err error
 	switch l.view {
+	case "run":
+		var id types.String
+		d.Append(req.Config.GetAttribute(ctx, path.Root("id"), &id)...)
+		if d.HasError() {
+			return
+		}
+		m, err = getRun(ctx, l.client, b, id.ValueString())
 	case "version":
 		var n types.Int64
 		d.Append(req.Config.GetAttribute(ctx, path.Root("version"), &n)...)

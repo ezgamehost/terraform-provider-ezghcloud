@@ -79,7 +79,7 @@ func TestLakePipelineDraftPreview(t *testing.T) {
 func TestLakePipelineReviewPreview(t *testing.T) {
 	for _, gate := range []string{"", "1"} {
 		s := pipelineSchema(t, gate)
-		for _, kind := range []string{"plan", "version", "activation"} {
+		for _, kind := range []string{"plan", "version", "run", "activation"} {
 			name := "ezghcloud_lake_pipeline_" + kind
 			r, d := s.ResourceSchemas[name], s.DataSourceSchemas[name]
 			if (r != nil) != (kind == "activation" && gate == "1") || (d != nil) != (kind != "activation" && gate == "1") {
