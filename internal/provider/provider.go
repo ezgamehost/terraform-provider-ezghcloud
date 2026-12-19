@@ -30,7 +30,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-type cloudProvider struct{ version string }
+type cloudProvider struct {
+	version       string
+	lakePipelines bool
+}
 type configuration struct {
 	Token        types.String `tfsdk:"api_token"`
 	Organization types.String `tfsdk:"organization_id"`
@@ -38,7 +41,11 @@ type configuration struct {
 }
 
 func New(version string) func() framework.Provider {
-	return func() framework.Provider { return &cloudProvider{version: version} }
+	return func() framework.Provider {
+		// Schemas are discovered before configuration. Freeze the explicit
+		// opt-in for this instance, including during schema generation.
+		return &cloudProvider{version: version, lakePipelines: os.Getenv("EZGHCLOUD_LAKE_PIPELINES_PREVIEW") == "1"}
+	}
 }
 func (p *cloudProvider) Metadata(_ context.Context, _ framework.MetadataRequest, resp *framework.MetadataResponse) {
 	resp.TypeName = "ezghcloud"
@@ -106,7 +113,7 @@ func (p *cloudProvider) Resources(context.Context) []func() resource.Resource {
 	out = append(out, caches.Resources()...)
 	out = append(out, hostedqueues.Resources()...)
 	out = append(out, warehouse.Resources()...)
-	out = append(out, lake.Resources()...)
+	out = append(out, lake.Resources(p.lakePipelines)...)
 	out = append(out, files.Resources()...)
 	out = append(out, dns.Resources()...)
 	out = append(out, certificates.Resources()...)
@@ -123,7 +130,7 @@ func (p *cloudProvider) DataSources(context.Context) []func() datasource.DataSou
 	out = append(out, caches.DataSources()...)
 	out = append(out, hostedqueues.DataSources()...)
 	out = append(out, warehouse.DataSources()...)
-	out = append(out, lake.DataSources()...)
+	out = append(out, lake.DataSources(p.lakePipelines)...)
 	out = append(out, files.DataSources()...)
 	out = append(out, dns.DataSources()...)
 	out = append(out, waf.DataSources()...)

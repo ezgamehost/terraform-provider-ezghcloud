@@ -38,29 +38,31 @@ var (
 	keep          = []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 )
 
-func Resources() []func() resource.Resource {
+func Resources(preview bool) []func() resource.Resource {
 	return []func() resource.Resource{
 		func() resource.Resource { return &catalogResource{kind: bucketKind} },
 		func() resource.Resource { return &catalogResource{kind: namespaceKind} },
-		func() resource.Resource { return &catalogResource{kind: tableKind} },
+		func() resource.Resource { return &catalogResource{kind: tableKind, preview: preview} },
 	}
 }
 
-func DataSources() []func() datasource.DataSource {
+func DataSources(preview bool) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		func() datasource.DataSource { return &catalogLookup{kind: bucketKind} },
 		func() datasource.DataSource { return &catalogLookup{kind: namespaceKind} },
-		func() datasource.DataSource { return &catalogLookup{kind: tableKind} },
+		func() datasource.DataSource { return &catalogLookup{kind: tableKind, preview: preview} },
 	}
 }
 
 type catalogResource struct {
 	kind
-	client *client.Client
+	preview bool
+	client  *client.Client
 }
 type catalogLookup struct {
 	kind
-	client *client.Client
+	preview bool
+	client  *client.Client
 }
 
 func (r *catalogResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -140,11 +142,19 @@ func (k kind) attributes() map[string]schema.Attribute {
 
 func (r *catalogResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{Description: r.description, Attributes: r.attributes()}
+	if r.preview {
+		resp.Schema.Description = "A Lake table with an immutable write policy. Append is the default. Create a separate derived table to change modes."
+		addWriterSchema(resp.Schema.Attributes)
+	}
 }
 
 func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	a := map[string]lookup.Attribute{}
-	for key, field := range d.attributes() {
+	fields := d.attributes()
+	if d.preview {
+		addWriterSchema(fields)
+	}
+	for key, field := range fields {
 		if key == "operation_id" || key == "operation_timeout" {
 			continue
 		}
@@ -164,6 +174,8 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 			description = "Current snapshot retention in hours."
 		}
 		switch t := field.GetType().(type) {
+		case types.ObjectType:
+			a[key] = lookup.ObjectAttribute{Computed: true, AttributeTypes: t.AttrTypes, Description: description}
 		case types.MapType:
 			a[key] = lookup.MapAttribute{Computed: true, ElementType: t.ElemType, Description: description}
 		case types.ListType:

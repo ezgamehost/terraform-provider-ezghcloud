@@ -25,7 +25,7 @@ func bounded(ctx context.Context, m model, d *diag.Diagnostics) (context.Context
 
 func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]any {
 	body := map[string]any{"name": m.base().Name.ValueString()}
-	switch v := m.(type) {
+	switch v := catalogModel(m).(type) {
 	case *bucketModel:
 		body["region"], body["storageMode"], body["bucketId"] = v.Region.ValueString(), v.Mode.ValueString(), v.BucketID.ValueStringPointer()
 	case *namespaceModel:
@@ -35,6 +35,16 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 		if !ok {
 			d.AddError("Unknown Lake columns", "The complete schema must be known when creating a table.")
 			return nil
+		}
+		if t, ok := m.(*policyTableModel); ok && known(t.WritePolicy) {
+			p, ready := t.policy(ctx, cols, d)
+			if !ready {
+				if !d.HasError() {
+					d.AddError("Unknown Lake write policy", "The complete write policy must be known when creating a table.")
+				}
+				return nil
+			}
+			body["writePolicy"] = p
 		}
 		parts := []transform{}
 		if known(v.Partition) {
@@ -46,7 +56,7 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 }
 
 func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	m := r.model()
+	m := r.model(r.preview)
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, m)...)
 	if !r.check(r.client, m, true, d) {
@@ -108,7 +118,7 @@ func (r *catalogResource) finishCreate(ctx context.Context, m model, state *tfsd
 	b := m.base()
 	b.Status = types.StringValue("active")
 	var history, target types.Int64
-	table, isTable := m.(*tableModel)
+	table, isTable := catalogModel(m).(*tableModel)
 	if isTable {
 		history, target = table.History, table.Target
 		if err := r.maintenance(ctx, table, nil); err != nil {
@@ -174,7 +184,8 @@ func (r *catalogResource) maintenance(ctx context.Context, desired, prior *table
 	return nil
 }
 
-func (r *catalogResource) schema(ctx context.Context, desired, prior *tableModel, state *tfsdk.State, d *diag.Diagnostics) error {
+func (r *catalogResource) schema(ctx context.Context, desired *tableModel, previous model, state *tfsdk.State, d *diag.Diagnostics) error {
+	prior := catalogModel(previous).(*tableModel)
 	if desired.Columns.Equal(prior.Columns) {
 		return nil
 	}
@@ -208,7 +219,7 @@ func (r *catalogResource) schema(ctx context.Context, desired, prior *tableModel
 	if err != nil {
 		return err
 	}
-	if err = r.await(ctx, out, "UpdateTableSchema", prior, state, d); err != nil {
+	if err = r.await(ctx, out, "UpdateTableSchema", previous, state, d); err != nil {
 		return err
 	}
 	desired.OperationID = prior.OperationID
@@ -216,7 +227,7 @@ func (r *catalogResource) schema(ctx context.Context, desired, prior *tableModel
 }
 
 func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	plan, prior := r.model(), r.model()
+	plan, prior := r.model(r.preview), r.model(r.preview)
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, plan)...)
 	d.Append(req.State.Get(ctx, prior)...)
@@ -240,27 +251,31 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 		d.Append(resp.State.Set(ctx, prior)...)
 		return
 	}
-	table, old := plan.(*tableModel), prior.(*tableModel)
-	if table.Columns.Equal(old.Columns) && table.History.Equal(old.History) && table.Target.Equal(old.Target) {
-		d.Append(resp.State.Set(ctx, old)...)
+	checkWriter(plan, prior, false, d)
+	if d.HasError() {
 		return
 	}
-	if err := r.schema(ctx, table, old, &resp.State, d); err != nil {
+	table, old := catalogModel(plan).(*tableModel), catalogModel(prior).(*tableModel)
+	if table.Columns.Equal(old.Columns) && table.History.Equal(old.History) && table.Target.Equal(old.Target) {
+		d.Append(resp.State.Set(ctx, prior)...)
+		return
+	}
+	if err := r.schema(ctx, table, prior, &resp.State, d); err != nil {
 		report(d, err)
 		return
 	}
 	if err := r.maintenance(ctx, table, old); err != nil {
 		// The schema operation may already have committed. Preserve its
 		// result even when the separate maintenance request failed.
-		r.refresh(ctx, table, &resp.State, d, false)
+		r.refresh(ctx, plan, &resp.State, d, false)
 		report(d, err)
 		return
 	}
-	r.refresh(ctx, table, &resp.State, d, false)
+	r.refresh(ctx, plan, &resp.State, d, false)
 }
 
 func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	m := r.model()
+	m := r.model(r.preview)
 	d := &resp.Diagnostics
 	d.Append(req.State.Get(ctx, m)...)
 	if !r.check(r.client, m, false, d) {
@@ -282,7 +297,11 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	method, p, event := "DELETE", b.item(r.client, r.kind), "DeleteTableBucket"
 	var body any
-	if t, ok := m.(*tableModel); ok {
+	if t, ok := catalogModel(m).(*tableModel); ok {
+		if !v.writerReleased() {
+			report(d, errors.New("cannot confirm that the table is free of pipeline writers, remove any binding explicitly before destroying the table"))
+			return
+		}
 		if known(t.Mode) && t.Mode.ValueString() != v.StorageMode {
 			report(d, errors.New("the Lake storage mode changed, refresh before destroying the table"))
 			return

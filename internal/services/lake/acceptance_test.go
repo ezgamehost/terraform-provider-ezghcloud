@@ -46,6 +46,7 @@ type fixture struct {
 	mutations        []string
 	count            int
 	refusePolicyOnce bool
+	writePolicy      object
 }
 
 func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +112,11 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		o["tableBucketId"] = bucketID
 		write(201, o)
 	case "POST " + root + "/tables":
-		if f.objects[namespace] == nil || body["namespaceId"] != namespaceID || len(body) != 4 {
+		want := 4
+		if f.writePolicy != nil {
+			want++
+		}
+		if f.objects[namespace] == nil || body["namespaceId"] != namespaceID || len(body) != want || (f.writePolicy != nil && !reflect.DeepEqual(body["writePolicy"], f.writePolicy)) {
 			bad()
 			return
 		}
@@ -132,6 +137,14 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.(object)["fieldId"] = i + 1
 		}
 		o := create(tableID)
+		if f.writePolicy != nil {
+			key := f.writePolicy["key"]
+			if key == nil {
+				key = []any{}
+			}
+			o["writePolicy"] = object{"mode": f.writePolicy["mode"], "dayColumn": f.writePolicy["dayColumn"], "key": key}
+			o["writerStatus"], o["writerPipelineId"], o["writerGeneration"] = "unmaintained", nil, 1
+		}
 		o["columns"], o["partitionBy"], o["schemaId"] = cols, body["partitionBy"], 0
 		o["namespaceId"], o["namespaceName"], o["tableBucketId"] = namespaceID, "app", bucketID
 		o["tableUuid"], o["storageMode"] = "019c4d97-0c33-71de-8f8a-aadd299a22fb", f.objects[bucket]["storageMode"]

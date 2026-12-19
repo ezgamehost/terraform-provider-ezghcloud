@@ -43,6 +43,10 @@ type record struct {
 	StorageMode, NamespaceID, NamespaceName, TableBucketID            string
 	BucketID, BucketName, TableUUID, SnapshotID                       *string
 	MetadataRevision                                                  int64
+	WritePolicy                                                       *writePolicy
+	WriterPipelineID                                                  *string
+	WriterStatus                                                      string
+	WriterGeneration                                                  int64
 	tableSchema
 }
 
