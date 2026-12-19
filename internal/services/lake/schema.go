@@ -48,6 +48,7 @@ func Resources(preview bool) []func() resource.Resource {
 		out = append(out,
 			func() resource.Resource { return &catalogResource{kind: connectionKind} },
 			func() resource.Resource { return &catalogResource{kind: pipelineKind} },
+			func() resource.Resource { return &activationResource{} },
 		)
 	}
 	return out
@@ -63,6 +64,8 @@ func DataSources(preview bool) []func() datasource.DataSource {
 		out = append(out,
 			func() datasource.DataSource { return &catalogLookup{kind: connectionKind} },
 			func() datasource.DataSource { return &catalogLookup{kind: pipelineKind} },
+			func() datasource.DataSource { return &pipelineInspector{view: "plan"} },
+			func() datasource.DataSource { return &pipelineInspector{view: "version"} },
 		)
 	}
 	return out

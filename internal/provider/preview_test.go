@@ -75,3 +75,21 @@ func TestLakePipelineConnectionPreview(t *testing.T) {
 func TestLakePipelineDraftPreview(t *testing.T) {
 	checkPreviewResource(t, "lake_pipeline", "definition", "definition_file")
 }
+
+func TestLakePipelineReviewPreview(t *testing.T) {
+	for _, gate := range []string{"", "1"} {
+		s := pipelineSchema(t, gate)
+		for _, kind := range []string{"plan", "version", "activation"} {
+			name := "ezghcloud_lake_pipeline_" + kind
+			r, d := s.ResourceSchemas[name], s.DataSourceSchemas[name]
+			if (r != nil) != (kind == "activation" && gate == "1") || (d != nil) != (kind != "activation" && gate == "1") {
+				t.Errorf("%s: unexpected resource or data source exposure with gate %q", name, gate)
+			}
+		}
+		for _, kind := range []string{"run", "preview", "backfill", "rebootstrap", "adoption"} {
+			if s.ResourceSchemas["ezghcloud_lake_pipeline_"+kind] != nil {
+				t.Errorf("provider must never run %s on apply", kind)
+			}
+		}
+	}
+}

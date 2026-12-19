@@ -230,6 +230,8 @@ func (r *catalogResource) await(ctx context.Context, out *client.Response, event
 	case "CreateTable", "CreateTableBucket", "CreatePipelineConnection":
 		b.ID = types.StringValue(id)
 		b.Status = types.StringValue("creating")
+	case "ActivatePipeline":
+		b.Status = types.StringValue("activating")
 	case "UpdateTableSchema", "RenewPipelineConnection":
 		b.Status = types.StringValue("changing")
 	case "DeleteTableBucket", "DeletePipelineConnection", "DeletePipeline":
