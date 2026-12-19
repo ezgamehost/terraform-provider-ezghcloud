@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -26,11 +27,12 @@ var factories = map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud":
 // the start, as if made outside Terraform, and the warehouse's deletion protection refuses database
 // deletes as the API does.
 type fakeAPI struct {
-	mu       sync.Mutex
-	objects  map[string]map[string]any
-	requests []string
-	bodies   map[string][]map[string]any
-	ops      int
+	mu                 sync.Mutex
+	objects            map[string]map[string]any
+	requests           []string
+	bodies             map[string][]map[string]any
+	ops                int
+	pipelineConnection string
 }
 
 const prefix = "/v1/organizations/org_test/projects/prj_test/warehouses"
@@ -99,7 +101,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var secret any
-		if body["type"] != "bucket" {
+		if body["type"] == "database" || body["type"] == "kafka" {
 			secret = "sec_" + name
 		}
 		f.objects[p+"/"+name] = map[string]any{"warehouse": whID, "name": name, "type": body["type"], "target": body["target"], "access": body["access"], "topicPrefix": body["topicPrefix"],
@@ -113,6 +115,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.objects[p+"/"+name] = map[string]any{"name": name}
 		f.accepted(w, p)
+	case r.Method == "DELETE" && p == f.pipelineConnection:
+		refuse(w, 409, "connection_in_use", "Delete the Lake pipelines using this connection first.")
 	case r.Method == "DELETE" && strings.Contains(p, "/databases/"):
 		if f.objects[wh]["deletionProtection"] == true {
 			refuse(w, 409, "deletion_protected", "Turn deletion protection off to delete a database.")
@@ -461,6 +465,74 @@ resource "ezghcloud_warehouse_connection" "lake2" {
 		}})
 }
 
+func TestAccWarehouseLakeConnection(t *testing.T) {
+	f, pb := start(t)
+	const addr = "ezghcloud_warehouse_connection.orders"
+	const table = "ltb_4k2m9x0a7qpe"
+	const connections = prefix + "/" + whID + "/connections"
+	const orders = connections + "/orders"
+	cfg := func(access string) string {
+		return pb + fmt.Sprintf(`
+resource "ezghcloud_warehouse_connection" "orders" {
+  project_id   = "prj_test"
+  warehouse_id = %q
+  name         = "orders"
+  type         = "lake"
+  target_id    = %q
+  access       = %q
+}
+`, whID, table, access)
+	}
+	check := func(access string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "id", whID+"/orders"),
+			resource.TestCheckResourceAttr(addr, "type", "lake"),
+			resource.TestCheckResourceAttr(addr, "target_id", table),
+			resource.TestCheckResourceAttr(addr, "access", access),
+			resource.TestCheckResourceAttr(addr, "status", "available"),
+			resource.TestCheckNoResourceAttr(addr, "secret_id"),
+			resource.TestCheckNoResourceAttr(addr, "topic_prefix"),
+			resource.TestCheckNoResourceAttr(addr, "database"),
+		)
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
+		CheckDestroy: func(*terraform.State) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			want := []map[string]any{
+				{"name": "orders", "type": "lake", "target": table, "access": "read"},
+				{"name": "orders", "type": "lake", "target": table, "access": "readWrite"},
+			}
+			if got := f.bodies["POST "+connections]; !reflect.DeepEqual(got, want) {
+				return fmt.Errorf("Lake connection create bodies %v", got)
+			}
+			if f.objects[orders] != nil || len(f.bodies["DELETE "+orders]) != 3 {
+				return fmt.Errorf("expected a replacement, a refused delete and a successful destroy")
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: cfg("read"), Check: check("read")},
+			{Config: cfg("read"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+			{Config: cfg("readWrite"), Check: check("readWrite"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(addr, plancheck.ResourceActionDestroyBeforeCreate),
+			}}},
+			{Config: cfg("readWrite"), ResourceName: addr, ImportState: true, ImportStateVerify: true,
+				ImportStateId: "org_test/prj_test/" + whID + "/orders"},
+			{PreConfig: func() {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.pipelineConnection = orders
+			}, Config: cfg("readWrite"), Destroy: true, ExpectError: regexp.MustCompile("connection_in_use")},
+			// Removing the pipeline outside Terraform unblocks deletion without recreating the grant.
+			{PreConfig: func() {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.pipelineConnection = ""
+			}, Config: cfg("readWrite"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		}})
+}
+
 // Each type's fields, refused at plan on another type, as the API refuses them.
 func TestConnectionConfigRefusedAtPlan(t *testing.T) {
 	_, pb := start(t)
@@ -479,7 +551,13 @@ resource "ezghcloud_warehouse_connection" "x" {
 		{"  type = \"database\"\n  target_id = \"dbi_dddddddddddd\"\n", "A database connection needs database"},
 		{"  type = \"bucket\"\n  target_id = \"hqc_kkkkkkkkkkkk\"\n  access = \"read\"\n", "target is a bkt_"},
 		{"  type = \"kafka\"\n  target_id = \"hqc_kkkkkkkkkkkk\"\n  topic_prefix = \"a/b\"\n", "Invalid topic_prefix"},
-		{"  type = \"queue\"\n  target_id = \"hqc_kkkkkkkkkkkk\"\n", "type is bucket, kafka or database"},
+		{"  type = \"queue\"\n  target_id = \"hqc_kkkkkkkkkkkk\"\n", "type is bucket, lake, kafka or database"},
+		{"  type = \"lake\"\n  target_id = \"ltb_aaaaaaaaaaaa\"\n", "A lake connection needs access"},
+		{"  type = \"lake\"\n  target_id = \"ltb_aaaaaaaaaaaa\"\n  access = \"write\"\n", "access is read or readWrite"},
+		{"  type = \"lake\"\n  target_id = \"tbk_aaaaaaaaaaaa\"\n  access = \"read\"\n", "target is a ltb_"},
+		{"  type = \"lake\"\n  target_id = \"ltb_short\"\n  access = \"read\"\n", "target is a ltb_"},
+		{"  type = \"lake\"\n  target_id = \"ltb_aaaaaaaaaaaa\"\n  access = \"read\"\n  topic_prefix = \"logs\"\n", "topic_prefix isn't for a lake connection"},
+		{"  type = \"lake\"\n  target_id = \"ltb_aaaaaaaaaaaa\"\n  access = \"read\"\n  database = \"db\"\n", "database isn't for a lake connection"},
 		{"  type = \"database\"\n  target_id = \"dbi_dddddddddddd\"\n  database = \"\"\n", "A database name is 1 to 64 characters"},
 	} {
 		steps = append(steps, resource.TestStep{Config: conn(c.body), PlanOnly: true, ExpectError: regexp.MustCompile(regexp.QuoteMeta(c.err))})

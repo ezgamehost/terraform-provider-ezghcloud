@@ -10,14 +10,15 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.20.0"
+      version = "~> 0.21.0"
     }
   }
 }
 ```
 
 Run `terraform init` or `tofu init` in the configuration directory. The
-[database](examples/databases) and [Lake](examples/lake) examples use this source.
+[database](examples/databases), [Lake](examples/lake) and [Warehouse](examples/warehouse)
+examples use this source.
 Existing workspaces
 should keep their current source address until any state migration is planned.
 For local examples that use the shorthand `ezgamehost/ezghcloud`, use the
@@ -105,6 +106,15 @@ place. Use the API or CLI for ingestion and queries. The provider keeps
 table definitions in state and never fetches rows or file credentials.
 If the provider warns about maintenance or refresh after creating a table,
 run a fresh plan with refresh enabled to reconcile the table in place.
+
+To query a Lake table from a warehouse in the same project and region,
+set [`ezghcloud_warehouse_connection`](docs/resources/warehouse_connection.md)
+to `type = "lake"`, `target_id = ezghcloud_lake_table.orders.id` and
+`access = "read"`. Choose `readWrite` to let a publish pipeline append rows.
+The [Warehouse example](examples/warehouse) accepts the Lake example's
+`table_id` output as `lake_table_id`. Use a dedicated bot API key for automation.
+Lake checks the granting credential and permissions on every use. If the credential
+expires or is revoked, renew the connection before the next query or refresh.
 
 Destroy deletes managed tables or detaches customer tables, leaving customer
 files in place. To retain the metadata location for a customer table, destroy

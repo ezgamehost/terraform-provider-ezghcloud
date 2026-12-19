@@ -1,8 +1,19 @@
-# SQL reads the bucket as s3(lake, filename = 'events/*.parquet').
-resource "ezghcloud_warehouse_connection" "lake" {
+# Read the Lake table in the same project and region as the warehouse.
+# Use readWrite if a publish pipeline also needs to append rows.
+resource "ezghcloud_warehouse_connection" "orders" {
   project_id   = ezghcloud_project.example.id
   warehouse_id = ezghcloud_warehouse.example.id
-  name         = "lake"
+  name         = "orders"
+  type         = "lake"
+  target_id    = ezghcloud_lake_table.orders.id
+  access       = "read"
+}
+
+# SQL reads the bucket as s3(raw, filename = 'events/*.parquet').
+resource "ezghcloud_warehouse_connection" "raw" {
+  project_id   = ezghcloud_project.example.id
+  warehouse_id = ezghcloud_warehouse.example.id
+  name         = "raw"
   type         = "bucket"
   target_id    = "bkt_7hq2m0x9ka3c"
   access       = "read"

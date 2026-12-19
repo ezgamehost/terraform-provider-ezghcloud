@@ -3,21 +3,41 @@
 page_title: "ezghcloud_warehouse_connection Resource - ezghcloud"
 subcategory: ""
 description: |-
-  A warehouse's connection to an Object Storage bucket, a Hosted Queues Kafka cluster or an EZGH Databases database, which SQL names as name: s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …). Creating it needs the target's own permissions: it adds the warehouse to the bucket's grants, or creates a read-only Kafka or database user whose password is kept in a Secret. A warehouse has one connection to each bucket. Kafka clusters and databases must be in the warehouse's VPC. Destroying it deletes the credential it created. A connection whose target was deleted is broken until destroyed.
+  Connects a warehouse to an Object Storage bucket, a Lake table, a Hosted Queues Kafka cluster or an EZGH Databases database. Use the connection name in s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …).
+  Choose a Lake table in the warehouse's project and region. Warehouse administrators can query it. Creation requires warehouse.connections.create, warehouse.warehouses.query, lake.tables.connect and lake.tables.scan. Add lake.tables.putRows for readWrite. Lake checks the grantor's credential and permissions on each use. When that credential expires or is revoked, the connection loses access until renewed. Use a dedicated bot API key for automation. After rotating the key, run ezgh warehouse connections renew with the warehouse ID and connection name. Terraform does not renew grants on refresh.
+  A bucket connection grants access to one bucket. Each warehouse can connect to a given bucket once. Kafka clusters and databases must be in the warehouse's VPC. Their connections create a read-only user with a password stored in a Secret.
+  Destroying a connection revokes its grant or removes the user and Secret created for that connection. Delete any Lake pipelines using the connection before replacing or destroying it. Broken connections stay in state until destroyed.
 ---
 
 # ezghcloud_warehouse_connection (Resource)
 
-A warehouse's connection to an Object Storage bucket, a Hosted Queues Kafka cluster or an EZGH Databases database, which SQL names as name: s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …). Creating it needs the target's own permissions: it adds the warehouse to the bucket's grants, or creates a read-only Kafka or database user whose password is kept in a Secret. A warehouse has one connection to each bucket. Kafka clusters and databases must be in the warehouse's VPC. Destroying it deletes the credential it created. A connection whose target was deleted is broken until destroyed.
+Connects a warehouse to an Object Storage bucket, a Lake table, a Hosted Queues Kafka cluster or an EZGH Databases database. Use the connection name in s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …).
+
+Choose a Lake table in the warehouse's project and region. Warehouse administrators can query it. Creation requires warehouse.connections.create, warehouse.warehouses.query, lake.tables.connect and lake.tables.scan. Add lake.tables.putRows for readWrite. Lake checks the grantor's credential and permissions on each use. When that credential expires or is revoked, the connection loses access until renewed. Use a dedicated bot API key for automation. After rotating the key, run ezgh warehouse connections renew with the warehouse ID and connection name. Terraform does not renew grants on refresh.
+
+A bucket connection grants access to one bucket. Each warehouse can connect to a given bucket once. Kafka clusters and databases must be in the warehouse's VPC. Their connections create a read-only user with a password stored in a Secret.
+
+Destroying a connection revokes its grant or removes the user and Secret created for that connection. Delete any Lake pipelines using the connection before replacing or destroying it. Broken connections stay in state until destroyed.
 
 ## Example Usage
 
 ```terraform
-# SQL reads the bucket as s3(lake, filename = 'events/*.parquet').
-resource "ezghcloud_warehouse_connection" "lake" {
+# Read the Lake table in the same project and region as the warehouse.
+# Use readWrite if a publish pipeline also needs to append rows.
+resource "ezghcloud_warehouse_connection" "orders" {
   project_id   = ezghcloud_project.example.id
   warehouse_id = ezghcloud_warehouse.example.id
-  name         = "lake"
+  name         = "orders"
+  type         = "lake"
+  target_id    = ezghcloud_lake_table.orders.id
+  access       = "read"
+}
+
+# SQL reads the bucket as s3(raw, filename = 'events/*.parquet').
+resource "ezghcloud_warehouse_connection" "raw" {
+  project_id   = ezghcloud_project.example.id
+  warehouse_id = ezghcloud_warehouse.example.id
+  name         = "raw"
   type         = "bucket"
   target_id    = "bkt_7hq2m0x9ka3c"
   access       = "read"
@@ -41,13 +61,13 @@ resource "ezghcloud_warehouse_connection" "clicks" {
 
 - `name` (String) The name SQL uses: a lowercase letter, then up to 31 lowercase letters, digits and _. Names starting ezgh_ are reserved. Changing it replaces the connection.
 - `project_id` (String) Project of the warehouse. Changing it replaces the connection.
-- `target_id` (String) What it reaches: a bucket (bkt_), a Kafka cluster (hqc_) or a database (dbi_). Changing it replaces the connection.
-- `type` (String) bucket, kafka or database. Changing it replaces the connection.
+- `target_id` (String) ID of the bucket (bkt_), Lake table (ltb_), Kafka cluster (hqc_) or database (dbi_). Changing it replaces the connection.
+- `type` (String) bucket, lake, kafka or database. Changing it replaces the connection.
 - `warehouse_id` (String) Warehouse (whs_) it belongs to. Changing it replaces the connection.
 
 ### Optional
 
-- `access` (String) A bucket's access: read or readWrite (INSERT INTO FUNCTION s3(…) too). Required for a bucket, refused otherwise. Changing it replaces the connection.
+- `access` (String) Required only for bucket and lake connections. Choose read or readWrite. For Lake, readWrite also lets a publish pipeline append rows. For buckets it enables INSERT INTO FUNCTION s3(…). Changing it replaces the connection.
 - `database` (String) A database connection's logical database. Required for a database, refused otherwise. Changing it replaces the connection.
 - `topic_prefix` (String) Kafka only: consume only topics starting with it, up to 200 of A-Z, a-z, 0-9, ., _ and -, in consumer groups whose names start with the username in secret_id. Every topic when unset. Changing it replaces the connection.
 
@@ -57,7 +77,7 @@ resource "ezghcloud_warehouse_connection" "clicks" {
 - `failure_message` (String) Why the connection failed or broke; null when it didn't.
 - `id` (String) warehouse_id/name.
 - `organization_id` (String) Organization managed by the configured provider.
-- `secret_id` (String) The Secret (sec_) holding a Kafka or database connection's user and password; null for a bucket.
+- `secret_id` (String) ID of the Secret (sec_) holding a Kafka or database connection's user and password. Null for a bucket or Lake table.
 - `status` (String) creating, available, broken (its target is gone), deleting or failed.
 
 ## Import
@@ -68,5 +88,5 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 
 ```shell
 # Replace identifiers with values from your organization.
-terraform import ezghcloud_warehouse_connection.lake 'ORGANIZATION_ID/PROJECT_ID/WAREHOUSE_ID/NAME'
+terraform import ezghcloud_warehouse_connection.orders 'ORGANIZATION_ID/PROJECT_ID/WAREHOUSE_ID/orders'
 ```

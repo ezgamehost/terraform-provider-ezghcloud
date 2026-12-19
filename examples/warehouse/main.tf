@@ -1,7 +1,8 @@
 terraform {
   required_providers {
     ezghcloud = {
-      source = "ezgamehost/ezghcloud"
+      source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      version = "~> 0.21.0"
     }
   }
 }
@@ -22,6 +23,12 @@ variable "subnet_id" {
 variable "bucket_id" {
   type        = string
   description = "Existing bucket (bkt_) to load from."
+}
+
+variable "lake_table_id" {
+  type        = string
+  default     = null
+  description = "Optional Lake table ID (ltb_) in the warehouse's project and region. Use the table_id output of the Lake example."
 }
 
 # Two shards, each on three replicas.
@@ -57,6 +64,16 @@ resource "ezghcloud_warehouse_connection" "raw" {
   name         = "raw"
   type         = "bucket"
   target_id    = var.bucket_id
+  access       = "read"
+}
+
+resource "ezghcloud_warehouse_connection" "orders" {
+  count        = var.lake_table_id == null ? 0 : 1
+  project_id   = var.project_id
+  warehouse_id = ezghcloud_warehouse.analytics.id
+  name         = "orders"
+  type         = "lake"
+  target_id    = var.lake_table_id
   access       = "read"
 }
 

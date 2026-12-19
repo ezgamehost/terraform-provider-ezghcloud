@@ -29,7 +29,7 @@ func connectionNameProblem(name string) string {
 }
 
 // connectionTarget is each type's target ID prefix.
-var connectionTarget = map[string]string{"bucket": "bkt_", "kafka": "hqc_", "database": "dbi_"}
+var connectionTarget = map[string]string{"bucket": "bkt_", "lake": "ltb_", "kafka": "hqc_", "database": "dbi_"}
 
 // connectionModel is a warehouse's connection, by name; the Terraform ID is <whs_>/<name>. There is
 // no update route: every configured attribute replaces it.
@@ -63,19 +63,23 @@ func (*connectionResource) Metadata(_ context.Context, req resource.MetadataRequ
 	resp.TypeName = req.ProviderTypeName + "_warehouse_connection"
 }
 func (*connectionResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	resp.Schema = schema.Schema{Description: "A warehouse's connection to an Object Storage bucket, a Hosted Queues Kafka cluster or an EZGH Databases database, which SQL names as name: s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …). Creating it needs the target's own permissions: it adds the warehouse to the bucket's grants, or creates a read-only Kafka or database user whose password is kept in a Secret. A warehouse has one connection to each bucket. Kafka clusters and databases must be in the warehouse's VPC. Destroying it deletes the credential it created. A connection whose target was deleted is broken until destroyed.", Attributes: map[string]schema.Attribute{
+	const description = "Connects a warehouse to an Object Storage bucket, a Lake table, a Hosted Queues Kafka cluster or an EZGH Databases database. Use the connection name in s3(name, …), ENGINE = Kafka(name), postgresql(name, …) or mysql(name, …).\n\n" +
+		"Choose a Lake table in the warehouse's project and region. Warehouse administrators can query it. Creation requires warehouse.connections.create, warehouse.warehouses.query, lake.tables.connect and lake.tables.scan. Add lake.tables.putRows for readWrite. Lake checks the grantor's credential and permissions on each use. When that credential expires or is revoked, the connection loses access until renewed. Use a dedicated bot API key for automation. After rotating the key, run ezgh warehouse connections renew with the warehouse ID and connection name. Terraform does not renew grants on refresh.\n\n" +
+		"A bucket connection grants access to one bucket. Each warehouse can connect to a given bucket once. Kafka clusters and databases must be in the warehouse's VPC. Their connections create a read-only user with a password stored in a Secret.\n\n" +
+		"Destroying a connection revokes its grant or removes the user and Secret created for that connection. Delete any Lake pipelines using the connection before replacing or destroying it. Broken connections stay in state until destroyed."
+	resp.Schema = schema.Schema{Description: description, Attributes: map[string]schema.Attribute{
 		"id":              schema.StringAttribute{Computed: true, Description: "warehouse_id/name.", PlanModifiers: keepString},
 		"organization_id": schema.StringAttribute{Computed: true, Description: "Organization managed by the configured provider.", PlanModifiers: keepString},
 		"project_id":      schema.StringAttribute{Required: true, Description: "Project of the warehouse. Changing it replaces the connection.", PlanModifiers: replace},
 		"warehouse_id":    schema.StringAttribute{Required: true, Description: "Warehouse (whs_) it belongs to. Changing it replaces the connection.", PlanModifiers: replace},
 		"name": schema.StringAttribute{Required: true, Description: "The name SQL uses: a lowercase letter, then up to 31 lowercase letters, digits and _. Names starting ezgh_ are reserved. Changing it replaces the connection.", PlanModifiers: replace,
 			Validators: []validator.String{nameValidator{"connection name", connectionNameProblem}}},
-		"type":            schema.StringAttribute{Required: true, Description: "bucket, kafka or database. Changing it replaces the connection.", PlanModifiers: replace},
-		"target_id":       schema.StringAttribute{Required: true, Description: "What it reaches: a bucket (bkt_), a Kafka cluster (hqc_) or a database (dbi_). Changing it replaces the connection.", PlanModifiers: replace},
-		"access":          schema.StringAttribute{Optional: true, Description: "A bucket's access: read or readWrite (INSERT INTO FUNCTION s3(…) too). Required for a bucket, refused otherwise. Changing it replaces the connection.", PlanModifiers: replace},
+		"type":            schema.StringAttribute{Required: true, Description: "bucket, lake, kafka or database. Changing it replaces the connection.", PlanModifiers: replace},
+		"target_id":       schema.StringAttribute{Required: true, Description: "ID of the bucket (bkt_), Lake table (ltb_), Kafka cluster (hqc_) or database (dbi_). Changing it replaces the connection.", PlanModifiers: replace},
+		"access":          schema.StringAttribute{Optional: true, Description: "Required only for bucket and lake connections. Choose read or readWrite. For Lake, readWrite also lets a publish pipeline append rows. For buckets it enables INSERT INTO FUNCTION s3(…). Changing it replaces the connection.", PlanModifiers: replace},
 		"topic_prefix":    schema.StringAttribute{Optional: true, Description: "Kafka only: consume only topics starting with it, up to 200 of A-Z, a-z, 0-9, ., _ and -, in consumer groups whose names start with the username in secret_id. Every topic when unset. Changing it replaces the connection.", PlanModifiers: replace},
 		"database":        schema.StringAttribute{Optional: true, Description: "A database connection's logical database. Required for a database, refused otherwise. Changing it replaces the connection.", PlanModifiers: replace},
-		"secret_id":       schema.StringAttribute{Computed: true, Description: "The Secret (sec_) holding a Kafka or database connection's user and password; null for a bucket.", PlanModifiers: keepString},
+		"secret_id":       schema.StringAttribute{Computed: true, Description: "ID of the Secret (sec_) holding a Kafka or database connection's user and password. Null for a bucket or Lake table.", PlanModifiers: keepString},
 		"status":          schema.StringAttribute{Computed: true, Description: "creating, available, broken (its target is gone), deleting or failed."},
 		"failure_code":    schema.StringAttribute{Computed: true, Description: "Why the connection failed or broke, as a code; null when it didn't."},
 		"failure_message": schema.StringAttribute{Computed: true, Description: "Why the connection failed or broke; null when it didn't."},
@@ -96,7 +100,7 @@ func (r *connectionResource) ValidateConfig(ctx context.Context, req resource.Va
 	typ := m.Type.ValueString()
 	prefix, ok := connectionTarget[typ]
 	if !ok {
-		resp.Diagnostics.AddAttributeError(path.Root("type"), "Invalid connection type", "type is bucket, kafka or database.")
+		resp.Diagnostics.AddAttributeError(path.Root("type"), "Invalid connection type", "type is bucket, lake, kafka or database.")
 		return
 	}
 	if known(m.TargetID) && (!strings.HasPrefix(m.TargetID.ValueString(), prefix) || !prefixedID.MatchString(m.TargetID.ValueString())) {
@@ -110,7 +114,7 @@ func (r *connectionResource) ValidateConfig(ctx context.Context, req resource.Va
 			resp.Diagnostics.AddAttributeError(path.Root(name), name+" doesn't apply", name+" isn't for a "+typ+" connection.")
 		}
 	}
-	field("access", m.Access, typ == "bucket")
+	field("access", m.Access, typ == "bucket" || typ == "lake")
 	field("database", m.Database, typ == "database")
 	if typ != "kafka" {
 		field("topic_prefix", m.TopicPrefix, false)
