@@ -79,6 +79,8 @@ func (k kind) model(preview bool) model {
 	switch k {
 	case connectionKind:
 		return &connectionModel{}
+	case pipelineKind:
+		return &pipelineModel{}
 	case bucketKind:
 		return &bucketModel{}
 	case namespaceKind:
@@ -218,7 +220,7 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 	}
 	invalid := func(name, detail string) { d.AddAttributeError(path.Root(name), "Invalid Lake configuration", detail) }
 	b := m.base()
-	if r.kind != connectionKind && known(b.Name) && !namePattern.MatchString(b.Name.ValueString()) {
+	if r.kind != connectionKind && r.kind != pipelineKind && known(b.Name) && !namePattern.MatchString(b.Name.ValueString()) {
 		invalid("name", "Use 1 to 63 lowercase letters, digits or underscores, starting with a letter.")
 	}
 	if known(b.Project) && !validID(b.Project.ValueString(), "prj") {
@@ -230,6 +232,8 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 	switch v := catalogModel(m).(type) {
 	case *connectionModel:
 		v.validate(ctx, false, d)
+	case *pipelineModel:
+		v.validateConfig(d)
 	case *bucketModel:
 		if known(v.Region) && strings.TrimSpace(v.Region.ValueString()) == "" {
 			invalid("region", "Specify the Lake region.")
@@ -288,6 +292,10 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 }
 
 func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if r.kind == pipelineKind {
+		draftPlan(ctx, req, resp)
+		return
+	}
 	if r.kind == connectionKind {
 		connectionPlan(ctx, req, resp)
 		return

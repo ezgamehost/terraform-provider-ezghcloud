@@ -1,0 +1,98 @@
+{
+  "formatVersion": 1,
+  "name": "daily-sales",
+  "runAsBotId": "bot_4k2m9x0a7qpe",
+  "trigger": {
+    "type": "schedule",
+    "cron": "0 6 * * *",
+    "timeZone": "UTC",
+    "missed": "coalesce"
+  },
+  "budget": {
+    "maxScanBytes": "4294967296",
+    "maxStagedBytes": "1073741824",
+    "timeoutSeconds": 3600
+  },
+  "nodes": [
+    {
+      "id": "orders",
+      "kind": "lakeTable",
+      "tableId": "ltb_a1b2c3d4e5f6",
+      "read": "affectedDays",
+      "dayColumn": "placed_at",
+      "invariantKeys": ["order_id"],
+      "start": "snapshot",
+      "bootstrap": {"slice": "utcDay", "publish": "afterAll"}
+    },
+    {
+      "id": "sequence_check",
+      "kind": "check",
+      "input": "orders",
+      "rule": "consistentByKey",
+      "columns": ["order_id", "event_no"],
+      "compare": ["customer_id", "placed_at", "amount", "cancelled"],
+      "severity": "block"
+    },
+    {
+      "id": "clean",
+      "kind": "lakeSql",
+      "inputs": ["orders"],
+      "needs": ["sequence_check"],
+      "sql": "WITH events AS (SELECT DISTINCT order_id, event_no, customer_id, placed_at, amount, cancelled FROM input.orders), ranked AS (SELECT order_id, customer_id, placed_at, amount, cancelled, row_number() OVER (PARTITION BY order_id ORDER BY event_no DESC) AS rn FROM events) SELECT order_id, customer_id, placed_at, amount FROM ranked WHERE rn = 1 AND NOT cancelled"
+    },
+    {
+      "id": "enriched",
+      "kind": "warehouseSql",
+      "warehouseId": "whs_b2c3d4e5f6g7",
+      "executionProfileId": "wep_c3d4e5f6g7h8",
+      "joinNulls": "sql",
+      "inputs": ["clean"],
+      "connections": ["shop"],
+      "sql": "SELECT o.order_id, o.placed_at, o.amount, c.segment FROM clean AS o LEFT JOIN postgresql(shop, table = 'customers') AS c ON c.customer_id = o.customer_id"
+    },
+    {
+      "id": "unique_orders",
+      "kind": "check",
+      "input": "enriched",
+      "rule": "unique",
+      "columns": ["order_id"],
+      "severity": "block"
+    },
+    {
+      "id": "matched",
+      "kind": "check",
+      "input": "enriched",
+      "rule": "notNull",
+      "columns": ["segment"],
+      "severity": "block"
+    },
+    {
+      "id": "totals",
+      "kind": "lakeSql",
+      "inputs": ["enriched"],
+      "sql": "SELECT date_trunc('day', placed_at) AS day_start, segment, CAST(sum(amount) AS DECIMAL(38,2)) AS sales_usd FROM input.enriched GROUP BY date_trunc('day', placed_at), segment"
+    },
+    {
+      "id": "approval",
+      "kind": "workflow",
+      "appId": "wfa_d4e5f6g7h8i9",
+      "workflow": "approve_daily_sales",
+      "mode": "gate",
+      "reviewInput": "totals",
+      "needs": ["unique_orders", "matched"],
+      "timeoutSeconds": 1800
+    },
+    {
+      "id": "daily_sales",
+      "kind": "publish",
+      "input": "totals",
+      "needs": ["approval"],
+      "tableId": "ltb_e5f6g7h8i9j0",
+      "mode": "replaceDays",
+      "scopeFrom": "orders",
+      "dayColumn": "day_start",
+      "requireNonNull": ["day_start", "segment", "sales_usd"],
+      "allowEmptyReplacement": false
+    }
+  ]
+}

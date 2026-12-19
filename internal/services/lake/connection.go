@@ -24,7 +24,7 @@ var (
 type connectionView struct {
 	Producer, ResourceID, ReservedBytes, BacklogBytes string
 	SubscriptionCount                                 *int64
-	OldestAt, BlockingCode                            *string
+	OldestAt                                          *string
 }
 
 type itemTimes struct {
@@ -75,7 +75,7 @@ func addConnectionSchema(a map[string]schema.Attribute) {
 }
 
 func (v *record) validateConnection() error {
-	if v.Slug != v.ID || v.CreatedAt == "" || v.UpdatedAt == "" || !pipelineName.MatchString(v.Name) || !validID(v.ResourceID, producerPrefix[v.Producer]) ||
+	if !validID(v.ResourceID, producerPrefix[v.Producer]) ||
 		v.SubscriptionCount == nil || *v.SubscriptionCount < 0 || !counter.MatchString(v.ReservedBytes) || !counter.MatchString(v.BacklogBytes) {
 		return errors.New("the Lake API returned an invalid pipeline connection")
 	}

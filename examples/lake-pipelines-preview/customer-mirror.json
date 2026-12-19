@@ -1,0 +1,58 @@
+{
+  "formatVersion": 1,
+  "name": "customer-mirror",
+  "runAsBotId": "bot_4k2m9x0a7qpe",
+  "trigger": {
+    "type": "onChange",
+    "sources": [
+      "customer_changes"
+    ],
+    "coalesceSeconds": 300,
+    "maxWaitSeconds": 300
+  },
+  "budget": {
+    "maxScanBytes": "4294967296",
+    "maxStagedBytes": "1073741824",
+    "timeoutSeconds": 3600,
+    "bootstrap": {
+      "maxScanBytes": "17179869184",
+      "maxStagedBytes": "17179869184",
+      "timeoutSeconds": 86400
+    }
+  },
+  "nodes": [
+    {
+      "id": "customer_changes",
+      "kind": "databaseFeed",
+      "connectionId": "lpc_d1a2t3a4b5s6",
+      "schema": "public",
+      "table": "customers",
+      "start": "snapshotAndChanges",
+      "requiredFields": {
+        "customer_id": "long",
+        "segment": "string"
+      },
+      "metadata": {
+        "operation": "change_kind",
+        "commitSequence": "source_commit",
+        "rowOrdinal": "source_row"
+      },
+      "onInvalid": "block"
+    },
+    {
+      "kind": "publish",
+      "input": "customer_changes",
+      "id": "customers",
+      "tableId": "ltb_t8m3c9q1k4za",
+      "mode": "merge",
+      "key": [
+        "customer_id"
+      ],
+      "orderBy": [
+        "source_commit",
+        "source_row"
+      ],
+      "operationColumn": "change_kind"
+    }
+  ]
+}

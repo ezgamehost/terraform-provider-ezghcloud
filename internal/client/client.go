@@ -128,7 +128,14 @@ func (c *Client) DoWithHeaders(ctx context.Context, service, method, path string
 		return nil, errors.New("API path must be an absolute path on the configured service")
 	}
 	var payload []byte
-	if body != nil {
+	if raw, ok := body.(json.RawMessage); ok {
+		// Keep an already encoded JSON artifact byte-for-byte, including
+		// whitespace and SQL operators. A retry uses the same reviewed bytes.
+		if !json.Valid(raw) {
+			return nil, errors.New("invalid JSON request document")
+		}
+		payload = bytes.Clone(raw)
+	} else if body != nil {
 		payload, err = json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("encode API request: %w", err)

@@ -1,0 +1,46 @@
+{
+  "formatVersion": 1,
+  "name": "order-topic",
+  "runAsBotId": "bot_4k2m9x0a7qpe",
+  "trigger": {
+    "type": "onChange",
+    "sources": [
+      "events"
+    ],
+    "coalesceSeconds": 60,
+    "maxWaitSeconds": 300
+  },
+  "budget": {
+    "maxScanBytes": "4294967296",
+    "maxStagedBytes": "1073741824",
+    "timeoutSeconds": 3600
+  },
+  "nodes": [
+    {
+      "id": "events",
+      "kind": "kafkaTopic",
+      "connectionId": "lpc_k1a2f3k4a5t6",
+      "topic": "order-events",
+      "start": "earliestRetained",
+      "newPartitions": "earliestRetained",
+      "format": "json",
+      "requiredFields": {
+        "order_id": "long",
+        "event_no": "long",
+        "customer_id": "long",
+        "placed_at": "timestamptz",
+        "amount": "decimal(18,2)",
+        "cancelled": "boolean"
+      },
+      "tombstones": "block",
+      "onInvalid": "block"
+    },
+    {
+      "kind": "publish",
+      "input": "events",
+      "id": "topic_orders",
+      "tableId": "ltb_y1w2d3u4c5k6",
+      "mode": "append"
+    }
+  ]
+}

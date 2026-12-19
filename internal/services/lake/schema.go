@@ -1,5 +1,5 @@
-// Package lake manages Lake table buckets, namespaces and Iceberg table
-// definitions through the native catalog API. No row or SQL content enters state.
+// Package lake manages the Lake catalog and opt-in pipeline definitions.
+// File-based definitions keep SQL out of state.
 package lake
 
 import (
@@ -45,7 +45,10 @@ func Resources(preview bool) []func() resource.Resource {
 		func() resource.Resource { return &catalogResource{kind: tableKind, preview: preview} },
 	}
 	if preview {
-		out = append(out, func() resource.Resource { return &catalogResource{kind: connectionKind} })
+		out = append(out,
+			func() resource.Resource { return &catalogResource{kind: connectionKind} },
+			func() resource.Resource { return &catalogResource{kind: pipelineKind} },
+		)
 	}
 	return out
 }
@@ -57,7 +60,10 @@ func DataSources(preview bool) []func() datasource.DataSource {
 		func() datasource.DataSource { return &catalogLookup{kind: tableKind, preview: preview} },
 	}
 	if preview {
-		out = append(out, func() datasource.DataSource { return &catalogLookup{kind: connectionKind} })
+		out = append(out,
+			func() datasource.DataSource { return &catalogLookup{kind: connectionKind} },
+			func() datasource.DataSource { return &catalogLookup{kind: pipelineKind} },
+		)
 	}
 	return out
 }
@@ -120,6 +126,8 @@ func (k kind) attributes() map[string]schema.Attribute {
 	switch k {
 	case connectionKind:
 		addConnectionSchema(a)
+	case pipelineKind:
+		addPipelineSchema(a)
 	case bucketKind:
 		a["region"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("us-west-1"), PlanModifiers: replace, Description: "Lake region. Defaults to us-west-1. Changing it requires replacement."}
 		a["storage_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("managed"), PlanModifiers: replace, Description: "managed (default) for Lake-managed storage or customer to attach your own bucket. Changing it requires replacement."}
@@ -165,7 +173,7 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 		addWriterSchema(fields)
 	}
 	for key, field := range fields {
-		if key == "operation_id" || key == "operation_timeout" || key == "renewal_generation" || field.IsSensitive() {
+		if key == "operation_id" || key == "operation_timeout" || key == "renewal_generation" || key == "definition_sha256" || field.IsSensitive() {
 			continue
 		}
 		description, _, _ := strings.Cut(field.GetDescription(), " Changing it")
@@ -189,9 +197,14 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 		case types.MapType:
 			a[key] = lookup.MapAttribute{Computed: true, ElementType: t.ElemType, Description: description}
 		case types.ListType:
-			a[key] = lookup.ListAttribute{Computed: true, ElementType: t.ElemType, Description: "Ordered Iceberg columns with name, type and required."}
+			if key == "columns" {
+				description = "Ordered Iceberg columns with name, type and required."
+			}
+			a[key] = lookup.ListAttribute{Computed: true, ElementType: t.ElemType, Description: description}
 		default:
 			switch field.GetType() {
+			case types.BoolType:
+				a[key] = lookup.BoolAttribute{Computed: true, Description: description}
 			case types.Int64Type:
 				a[key] = lookup.Int64Attribute{Computed: true, Description: description}
 			default:

@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "name": "order-drops",
+  "runAsBotId": "bot_4k2m9x0a7qpe",
+  "trigger": {
+    "type": "onChange",
+    "sources": [
+      "drops"
+    ],
+    "coalesceSeconds": 60,
+    "maxWaitSeconds": 300
+  },
+  "budget": {
+    "maxScanBytes": "4294967296",
+    "maxStagedBytes": "1073741824",
+    "timeoutSeconds": 3600
+  },
+  "nodes": [
+    {
+      "id": "drops",
+      "kind": "objectDrops",
+      "connectionId": "lpc_o1b2j3e4c5t6",
+      "prefix": "orders/inbox/",
+      "start": "existingAndFuture",
+      "format": "jsonLines",
+      "requiredFields": {
+        "order_id": "long",
+        "event_no": "long",
+        "customer_id": "long",
+        "placed_at": "timestamptz",
+        "amount": "decimal(18,2)",
+        "cancelled": "boolean"
+      },
+      "onInvalid": "block"
+    },
+    {
+      "kind": "publish",
+      "input": "drops",
+      "id": "raw_orders",
+      "tableId": "ltb_a1b2c3d4e5f6",
+      "mode": "append"
+    }
+  ]
+}

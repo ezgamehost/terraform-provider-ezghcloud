@@ -66,6 +66,12 @@ func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	ctx, cancel := bounded(ctx, m, d)
 	defer cancel()
+	if t, ok := m.(*pipelineModel); ok {
+		if !d.HasError() {
+			r.createDraft(ctx, t, &resp.State, d)
+		}
+		return
+	}
 	body := createBody(ctx, m, d)
 	if d.HasError() {
 		return
@@ -246,6 +252,10 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	plan.base().ID = prior.base().ID
 	plan.base().Org = prior.base().Org
+	if r.kind == pipelineKind {
+		r.updateDraft(ctx, plan.(*pipelineModel), prior.(*pipelineModel), req, resp)
+		return
+	}
 	if r.kind == connectionKind {
 		r.updateConnection(ctx, plan.(*connectionModel), prior.(*connectionModel), &resp.State, d)
 		return
@@ -306,6 +316,13 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	method, p, event := "DELETE", b.item(r.client, r.kind), "DeleteTableBucket"
 	var body any
+	if t, ok := m.(*pipelineModel); ok {
+		if !t.matchesDraft(v) || !t.ActiveVersion.Equal(types.Int64PointerValue(v.ActiveVersion)) {
+			report(d, errors.New("the pipeline changed after planning, refresh and review its active version before deletion"))
+			return
+		}
+		event = "DeletePipeline"
+	}
 	if t, ok := m.(*connectionModel); ok {
 		if !t.matches(v) || v.SubscriptionCount == nil || *v.SubscriptionCount != 0 {
 			report(d, errors.New("the pipeline connection changed or is still bound, refresh and remove its subscriptions before deleting it"))

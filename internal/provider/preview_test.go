@@ -71,3 +71,7 @@ func checkPreviewResource(t *testing.T, name string, private ...string) {
 func TestLakePipelineConnectionPreview(t *testing.T) {
 	checkPreviewResource(t, "lake_pipeline_connection", "selector", "start", "format", "required_fields", "options")
 }
+
+func TestLakePipelineDraftPreview(t *testing.T) {
+	checkPreviewResource(t, "lake_pipeline", "definition", "definition_file")
+}

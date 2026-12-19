@@ -50,6 +50,8 @@ type record struct {
 	WriterGeneration                                                  int64
 	tableSchema
 	connectionView
+	pipelineView
+	BlockingCode *string
 }
 
 func (b identity) item(c *client.Client, k kind, parts ...string) string {
@@ -62,7 +64,13 @@ func (k kind) validate(v *record, b *identity) error {
 		v.ResourceName != "ezgh:"+v.Region+":"+v.OrganizationID+":"+v.ProjectID+":"+v.ID || v.Region == "" || v.Status == "" {
 		return errors.New("the Lake API returned an incomplete or mismatched resource identity")
 	}
-	if k == connectionKind {
+	if k == connectionKind || k == pipelineKind {
+		if v.Slug != v.ID || v.CreatedAt == "" || v.UpdatedAt == "" || !pipelineName.MatchString(v.Name) {
+			return errors.New("the Lake API returned invalid pipeline metadata")
+		}
+		if k == pipelineKind {
+			return v.validatePipeline()
+		}
 		return v.validateConnection()
 	}
 	if !namePattern.MatchString(v.Name) {
@@ -224,7 +232,7 @@ func (r *catalogResource) await(ctx context.Context, out *client.Response, event
 		b.Status = types.StringValue("creating")
 	case "UpdateTableSchema", "RenewPipelineConnection":
 		b.Status = types.StringValue("changing")
-	case "DeleteTableBucket", "DeletePipelineConnection":
+	case "DeleteTableBucket", "DeletePipelineConnection", "DeletePipeline":
 		b.Status = types.StringValue("deleting")
 	case "DeleteTable", "DetachTable":
 		b.Status = types.StringValue("draining")

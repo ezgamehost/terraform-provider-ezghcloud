@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -220,5 +221,24 @@ func TestTransportErrorNeverResendsKeylessPost(t *testing.T) {
 	_, err := c.DoWithHeaders(context.Background(), "compute", "POST", "/instances/i/actions", nil, http.Header{"Idempotency-Key": nil})
 	if err == nil || !strings.Contains(err.Error(), "refresh state") || calls.Load() != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
+	}
+}
+
+func TestRawJSONPreservesReviewedArtifact(t *testing.T) {
+	const exact = "{\n  \"query\": \"a < b && c > d\"\n}\n"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil || string(payload) != exact {
+			t.Error("request changed the digest-bound JSON bytes")
+		}
+		w.WriteHeader(201)
+	}))
+	defer s.Close()
+	c := New(Config{Endpoints: map[string]string{"lake": s.URL}})
+	if _, err := c.Do(t.Context(), "lake", "POST", "/pipelines", json.RawMessage(exact)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Do(t.Context(), "lake", "POST", "/pipelines", json.RawMessage("private-data")); err == nil || strings.Contains(err.Error(), "private-data") {
+		t.Fatal("invalid JSON not safely refused")
 	}
 }

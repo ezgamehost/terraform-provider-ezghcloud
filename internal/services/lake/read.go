@@ -74,6 +74,8 @@ func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Dia
 	switch t := catalogModel(m).(type) {
 	case *connectionModel:
 		t.readConnection(v)
+	case *pipelineModel:
+		t.readPipeline(ctx, v, d)
 	case *bucketModel:
 		t.Mode = types.StringValue(v.StorageMode)
 		t.BucketID = types.StringPointerValue(v.BucketID)
@@ -174,8 +176,23 @@ func (r *catalogResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	ctx, cancel := bounded(ctx, m, d)
 	defer cancel()
-	if !d.HasError() {
-		r.refresh(ctx, m, &resp.State, d, true)
+	if d.HasError() {
+		return
+	}
+	line, ok := m.(*pipelineModel)
+	managed := ok && (known(line.File) || known(line.Definition))
+	if ok && !managed {
+		// A drifted draft is still managed after a failed reconciliation.
+		fence, ds := req.Private.GetKey(ctx, draftFence)
+		d.Append(ds...)
+		if d.HasError() {
+			return
+		}
+		managed = len(fence) > 0
+	}
+	r.refresh(ctx, m, &resp.State, d, true)
+	if managed && !d.HasError() && !resp.State.Raw.IsNull() {
+		r.readDraftFence(ctx, line, resp)
 	}
 }
 
@@ -203,6 +220,8 @@ func (l *catalogLookup) Read(ctx context.Context, req datasource.ReadRequest, re
 	switch t := m.(type) {
 	case *connectionModel:
 		d.Append(resp.State.Set(ctx, t.connectionFields)...)
+	case *pipelineModel:
+		d.Append(resp.State.Set(ctx, t.pipelineFields)...)
 	case *policyTableModel:
 		d.Append(resp.State.Set(ctx, policyTableLookup{tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision)}, t.writerFields})...)
 	case *tableModel:
