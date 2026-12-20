@@ -15,31 +15,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
-// The preview extends the existing table rather than introducing another
-// resource that could contend for the same writer. Keep the stable schemas
-// and their Terraform models unchanged until the preview ships.
 type writerFields struct {
 	WritePolicy      types.Object `tfsdk:"write_policy"`
 	WriterPipelineID types.String `tfsdk:"writer_pipeline_id"`
 	WriterStatus     types.String `tfsdk:"writer_status"`
 	WriterGeneration types.Int64  `tfsdk:"writer_generation"`
 }
-type policyTableModel struct {
-	tableModel
-	writerFields
-}
-type policyTableLookup struct {
-	tableLookup
-	writerFields
-}
-
-func catalogModel(m model) model {
-	if t, ok := m.(*policyTableModel); ok {
-		return &t.tableModel
-	}
-	return m
-}
-
 type writePolicy struct {
 	Mode      string   `json:"mode"`
 	DayColumn string   `json:"dayColumn,omitempty"`
@@ -102,7 +83,7 @@ func (p writePolicy) validate(cols []column, partition string) error {
 	return nil
 }
 
-func (t *policyTableModel) policy(ctx context.Context, cols []column, d *diag.Diagnostics) (writePolicy, bool) {
+func (t *tableModel) policy(ctx context.Context, cols []column, d *diag.Diagnostics) (writePolicy, bool) {
 	var v policyValue
 	var p writePolicy
 	d.Append(t.WritePolicy.As(ctx, &v, basetypes.ObjectAsOptions{})...)
@@ -126,7 +107,7 @@ func (t *policyTableModel) policy(ctx context.Context, cols []column, d *diag.Di
 	return p, !d.HasError()
 }
 
-func (t *policyTableModel) readWriter(ctx context.Context, v *record, d *diag.Diagnostics) error {
+func (t *tableModel) readWriter(ctx context.Context, v *record, d *diag.Diagnostics) error {
 	// Older catalog responses have no writer fields and are append-only.
 	p := writePolicy{Mode: "append"}
 	status := v.WriterStatus
@@ -158,8 +139,8 @@ func (t *policyTableModel) readWriter(ctx context.Context, v *record, d *diag.Di
 	return nil
 }
 
-// Check the fresh GET even when the table was planned before the preview
-// was enabled. An unrecognized status is not permission to detach or delete.
+// Recheck the writer even for state saved before writer metadata was available.
+// An unrecognized status never permits detaching or deleting a table.
 func (v *record) writerReleased() bool {
 	if v.WriterPipelineID != nil {
 		return false
@@ -176,12 +157,7 @@ func (v *record) writerReleased() bool {
 	return v.WriterStatus == "unmaintained" && v.WriterGeneration > 0
 }
 
-func checkWriter(next, prior model, replacing bool, d *diag.Diagnostics) {
-	t, ok := prior.(*policyTableModel)
-	if !ok {
-		return
-	}
-	p := next.(*policyTableModel)
+func checkWriter(p, t *tableModel, replacing bool, d *diag.Diagnostics) {
 	if known(t.WritePolicy) && known(p.WritePolicy) && !p.WritePolicy.Equal(t.WritePolicy) {
 		d.AddAttributeError(path.Root("write_policy"), "Table write policy is immutable", "Create a separate table. Changing a write policy cannot transfer its writer or progress.")
 	}

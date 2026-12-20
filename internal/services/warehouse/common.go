@@ -28,24 +28,20 @@ const service = "warehouse"
 
 var prefixedID = regexp.MustCompile(`^[a-z]+_[a-z0-9]{12}$`)
 
-func Resources(preview bool) []func() resource.Resource {
-	out := []func() resource.Resource{
+func Resources() []func() resource.Resource {
+	return []func() resource.Resource{
 		func() resource.Resource { return &warehouseResource{} },
 		func() resource.Resource { return &userResource{} },
 		func() resource.Resource { return &databaseResource{} },
 		func() resource.Resource { return &connectionResource{} },
+		func() resource.Resource { return &profileResource{} },
 	}
-	if preview {
-		out = append(out, func() resource.Resource { return &profileResource{} })
-	}
-	return out
 }
-func DataSources(preview bool) []func() datasource.DataSource {
-	out := []func() datasource.DataSource{func() datasource.DataSource { return &lookup{} }}
-	if preview {
-		out = append(out, func() datasource.DataSource { return &profileLookup{} })
+func DataSources() []func() datasource.DataSource {
+	return []func() datasource.DataSource{
+		func() datasource.DataSource { return &lookup{} },
+		func() datasource.DataSource { return &profileLookup{} },
 	}
-	return out
 }
 
 // operationResourceID is the slug that ends the operation target's resource name.

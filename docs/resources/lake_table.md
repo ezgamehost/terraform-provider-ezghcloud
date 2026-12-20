@@ -3,12 +3,12 @@
 page_title: "ezghcloud_lake_table Resource - ezghcloud"
 subcategory: ""
 description: |-
-  An append-only Iceberg table. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion.
+  An Iceberg table with an immutable write policy. The default is append. Create a separate table to change modes. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion.
 ---
 
 # ezghcloud_lake_table (Resource)
 
-An append-only Iceberg table. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion.
+An Iceberg table with an immutable write policy. The default is append. Create a separate table to change modes. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion.
 
 ## Example Usage
 
@@ -45,6 +45,7 @@ resource "ezghcloud_lake_table" "example" {
 - `operation_timeout` (String) Maximum wait per change, including the operation and subsequent reads. Defaults to 30m.
 - `partition_by_day` (String) Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit for an unpartitioned table. Changing it requires replacement.
 - `target_file_size_mib` (Number) Compaction target in MiB, 16 to 128. Lake starts at 128. Omit to keep the current value.
+- `write_policy` (Attributes) Immutable policy. Omit to append on creation or keep the existing policy on import. (see [below for nested schema](#nestedatt--write_policy))
 
 ### Read-Only
 
@@ -60,6 +61,9 @@ resource "ezghcloud_lake_table" "example" {
 - `storage_mode` (String) Storage mode inherited from the table bucket.
 - `table_bucket_id` (String) Lake table bucket (tbk_).
 - `table_uuid` (String) Iceberg table UUID.
+- `writer_generation` (Number) Current writer generation.
+- `writer_pipeline_id` (String) Pipeline that owns this table, including while paused.
+- `writer_status` (String) open, unmaintained or managed.
 
 <a id="nestedatt--columns"></a>
 ### Nested Schema for `columns`
@@ -72,6 +76,19 @@ Required:
 Optional:
 
 - `required` (Boolean) Require a non-null value. Defaults to false.
+
+
+<a id="nestedatt--write_policy"></a>
+### Nested Schema for `write_policy`
+
+Required:
+
+- `mode` (String) append, replaceAll, replaceDays or merge.
+
+Optional:
+
+- `day_column` (String) Required only for replaceDays. Matches partition_by_day.
+- `key` (List of String) Ordered, required key fields for merge only.
 
 ## Import
 

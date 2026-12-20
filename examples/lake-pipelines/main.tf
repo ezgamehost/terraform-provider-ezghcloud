@@ -1,8 +1,8 @@
-# Local preview only. Use a development build with EZGHCLOUD_LAKE_PIPELINES_PREVIEW=1.
 terraform {
   required_providers {
     ezghcloud = {
-      source = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      version = "~> 0.22.0"
     }
   }
 }

@@ -71,7 +71,7 @@ func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Dia
 	b.Region = types.StringValue(v.Region)
 	b.ResourceName = types.StringValue(v.ResourceName)
 	b.Status = types.StringValue(v.Status)
-	switch t := catalogModel(m).(type) {
+	switch t := m.(type) {
 	case *connectionModel:
 		t.readConnection(v)
 	case *pipelineModel:
@@ -83,10 +83,8 @@ func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Dia
 	case *namespaceModel:
 		t.TableBucketID = types.StringValue(v.TableBucketID)
 	case *tableModel:
-		if p, ok := m.(*policyTableModel); ok {
-			if err := p.readWriter(ctx, v, d); err != nil {
-				return err
-			}
+		if err := t.readWriter(ctx, v, d); err != nil {
+			return err
 		}
 		t.Mode = types.StringValue(v.StorageMode)
 		t.TableBucketID = types.StringValue(v.TableBucketID)
@@ -168,7 +166,7 @@ func (r *catalogResource) refresh(ctx context.Context, m model, s *tfsdk.State, 
 }
 
 func (r *catalogResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	m := r.model(r.preview)
+	m := r.model()
 	d := &resp.Diagnostics
 	d.Append(req.State.Get(ctx, m)...)
 	if !r.check(r.client, m, false, d) {
@@ -197,7 +195,7 @@ func (r *catalogResource) Read(ctx context.Context, req resource.ReadRequest, re
 }
 
 func (l *catalogLookup) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	m := l.model(l.preview)
+	m := l.model()
 	d := &resp.Diagnostics
 	b := m.base()
 	d.Append(req.Config.GetAttribute(ctx, path.Root("id"), &b.ID)...)
@@ -222,8 +220,6 @@ func (l *catalogLookup) Read(ctx context.Context, req datasource.ReadRequest, re
 		d.Append(resp.State.Set(ctx, t.connectionFields)...)
 	case *pipelineModel:
 		d.Append(resp.State.Set(ctx, t.pipelineFields)...)
-	case *policyTableModel:
-		d.Append(resp.State.Set(ctx, policyTableLookup{tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision)}, t.writerFields})...)
 	case *tableModel:
 		d.Append(resp.State.Set(ctx, tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision)})...)
 	case *bucketModel:

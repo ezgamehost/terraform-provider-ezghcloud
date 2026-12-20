@@ -36,7 +36,7 @@ data "ezghcloud_lake_pipeline" "sales" {
 
 func example(t *testing.T, name string) (string, []byte) {
 	t.Helper()
-	filename, err := filepath.Abs(filepath.Join("../../../examples/lake-pipelines-preview", name+".json"))
+	filename, err := filepath.Abs(filepath.Join("../../../examples/lake-pipelines", name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

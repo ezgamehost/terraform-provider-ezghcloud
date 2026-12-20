@@ -31,8 +31,7 @@ import (
 )
 
 type cloudProvider struct {
-	version       string
-	lakePipelines bool
+	version string
 }
 type configuration struct {
 	Token        types.String `tfsdk:"api_token"`
@@ -42,9 +41,7 @@ type configuration struct {
 
 func New(version string) func() framework.Provider {
 	return func() framework.Provider {
-		// Schemas are discovered before configuration. Freeze the explicit
-		// opt-in for this instance, including during schema generation.
-		return &cloudProvider{version: version, lakePipelines: os.Getenv("EZGHCLOUD_LAKE_PIPELINES_PREVIEW") == "1"}
+		return &cloudProvider{version: version}
 	}
 }
 func (p *cloudProvider) Metadata(_ context.Context, _ framework.MetadataRequest, resp *framework.MetadataResponse) {
@@ -112,8 +109,8 @@ func (p *cloudProvider) Resources(context.Context) []func() resource.Resource {
 	out = append(out, databases.Resources()...)
 	out = append(out, caches.Resources()...)
 	out = append(out, hostedqueues.Resources()...)
-	out = append(out, warehouse.Resources(p.lakePipelines)...)
-	out = append(out, lake.Resources(p.lakePipelines)...)
+	out = append(out, warehouse.Resources()...)
+	out = append(out, lake.Resources()...)
 	out = append(out, files.Resources()...)
 	out = append(out, dns.Resources()...)
 	out = append(out, certificates.Resources()...)
@@ -129,8 +126,8 @@ func (p *cloudProvider) DataSources(context.Context) []func() datasource.DataSou
 	out = append(out, databases.DataSources()...)
 	out = append(out, caches.DataSources()...)
 	out = append(out, hostedqueues.DataSources()...)
-	out = append(out, warehouse.DataSources(p.lakePipelines)...)
-	out = append(out, lake.DataSources(p.lakePipelines)...)
+	out = append(out, warehouse.DataSources()...)
+	out = append(out, lake.DataSources()...)
 	out = append(out, files.DataSources()...)
 	out = append(out, dns.DataSources()...)
 	out = append(out, waf.DataSources()...)

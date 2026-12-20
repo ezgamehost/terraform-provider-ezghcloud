@@ -267,40 +267,38 @@ func TestFinishedCreateAndExpiredOperationKeepLiveResource(t *testing.T) {
 
 func TestLakeRefusesDeleteAfterWriterChange(t *testing.T) {
 	const id = "ltb_aaaaaaaaaaaa"
-	for _, preview := range []bool{false, true} {
-		for _, status := range []string{"managed", "unknown"} {
-			c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {
-				if req.Method != "GET" || req.URL.Path != client.ProjectPath(testOrg, testProject, "tables", id) {
-					t.Errorf("attempted to transfer or remove a writer: %s %s", req.Method, req.URL.Path)
-					w.WriteHeader(409)
-					return
-				}
-				v := record{
-					ID: id, Name: "derived", OrganizationID: testOrg, ProjectID: testProject, Region: "us-west-1",
-					ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active", StorageMode: "managed",
-					TableBucketID: testBucket, NamespaceID: "lns_222222222222", NamespaceName: "app",
-					tableSchema: tableSchema{Columns: []column{{Name: "id", Type: "long", FieldID: 1}}},
-					WritePolicy: &writePolicy{Mode: "replaceAll"}, WriterStatus: status, WriterGeneration: 2,
-				}
-				if status == "managed" {
-					owner := "lpl_aaaaaaaaaaaa"
-					v.WriterPipelineID = &owner
-				}
-				_ = json.NewEncoder(w).Encode(v)
-			})
-			r := &catalogResource{kind: tableKind, client: c, preview: preview}
-			var schema resource.SchemaResponse
-			r.Schema(t.Context(), resource.SchemaRequest{}, &schema)
-			imp := resource.ImportStateResponse{State: tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(schema.Schema.Type().TerraformType(t.Context()), nil)}}
-			r.ImportState(t.Context(), resource.ImportStateRequest{ID: testOrg + "/" + testProject + "/" + id}, &imp)
-			if imp.Diagnostics.HasError() {
-				t.Fatal(imp.Diagnostics)
+	for _, status := range []string{"managed", "unknown"} {
+		c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {
+			if req.Method != "GET" || req.URL.Path != client.ProjectPath(testOrg, testProject, "tables", id) {
+				t.Errorf("attempted to transfer or remove a writer: %s %s", req.Method, req.URL.Path)
+				w.WriteHeader(409)
+				return
 			}
-			resp := resource.DeleteResponse{State: imp.State}
-			r.Delete(t.Context(), resource.DeleteRequest{State: imp.State}, &resp)
-			if !resp.Diagnostics.HasError() || !resp.State.Raw.Equal(imp.State.Raw) {
-				t.Fatal("lost a table with a writer")
+			v := record{
+				ID: id, Name: "derived", OrganizationID: testOrg, ProjectID: testProject, Region: "us-west-1",
+				ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active", StorageMode: "managed",
+				TableBucketID: testBucket, NamespaceID: "lns_222222222222", NamespaceName: "app",
+				tableSchema: tableSchema{Columns: []column{{Name: "id", Type: "long", FieldID: 1}}},
+				WritePolicy: &writePolicy{Mode: "replaceAll"}, WriterStatus: status, WriterGeneration: 2,
 			}
+			if status == "managed" {
+				owner := "lpl_aaaaaaaaaaaa"
+				v.WriterPipelineID = &owner
+			}
+			_ = json.NewEncoder(w).Encode(v)
+		})
+		r := &catalogResource{kind: tableKind, client: c}
+		var schema resource.SchemaResponse
+		r.Schema(t.Context(), resource.SchemaRequest{}, &schema)
+		imp := resource.ImportStateResponse{State: tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(schema.Schema.Type().TerraformType(t.Context()), nil)}}
+		r.ImportState(t.Context(), resource.ImportStateRequest{ID: testOrg + "/" + testProject + "/" + id}, &imp)
+		if imp.Diagnostics.HasError() {
+			t.Fatal(imp.Diagnostics)
+		}
+		resp := resource.DeleteResponse{State: imp.State}
+		r.Delete(t.Context(), resource.DeleteRequest{State: imp.State}, &resp)
+		if !resp.Diagnostics.HasError() || !resp.State.Raw.Equal(imp.State.Raw) {
+			t.Fatal("lost a table with a writer")
 		}
 	}
 }

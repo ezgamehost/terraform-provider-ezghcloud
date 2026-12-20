@@ -10,7 +10,7 @@ import (
 
 // Use exactly the checked-in modules with a local provider override and
 // fixture endpoints. Never initialize against a registry or a real project.
-func TestLakePipelinePreviewExample(t *testing.T) {
+func TestLakePipelineExample(t *testing.T) {
 	for _, driver := range []struct{ tool, gate string }{{"terraform", "TF_ACC"}, {"tofu", "TOFU_ACC"}} {
 		t.Run(driver.tool, func(t *testing.T) {
 			if os.Getenv(driver.gate) != "1" {
@@ -29,7 +29,7 @@ func TestLakePipelinePreviewExample(t *testing.T) {
 			}
 			module := func(name string) {
 				t.Helper()
-				b, err := os.ReadFile(filepath.Join("../../../examples/lake-pipelines-preview", name, "main.tf"))
+				b, err := os.ReadFile(filepath.Join("../../../examples/lake-pipelines", name, "main.tf"))
 				if err != nil {
 					t.Fatal(err)
 				}

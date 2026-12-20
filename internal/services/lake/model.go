@@ -46,6 +46,7 @@ type namespaceModel struct {
 	TableBucketID types.String `tfsdk:"table_bucket_id"`
 }
 type tableFields struct {
+	writerFields
 	identity
 	NamespaceID   types.String `tfsdk:"namespace_id"`
 	NamespaceName types.String `tfsdk:"namespace_name"`
@@ -72,10 +73,7 @@ type tableLookup struct {
 type model interface{ base() *identity }
 
 func (b *identity) base() *identity { return b }
-func (k kind) model(preview bool) model {
-	if preview && k == tableKind {
-		return &policyTableModel{}
-	}
+func (k kind) model() model {
 	switch k {
 	case connectionKind:
 		return &connectionModel{}
@@ -212,7 +210,7 @@ func compatible(old, next []column) error {
 }
 
 func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	m := r.model(r.preview)
+	m := r.model()
 	d := &resp.Diagnostics
 	d.Append(req.Config.Get(ctx, m)...)
 	if d.HasError() {
@@ -229,7 +227,7 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if _, e := timeout(m); e != nil {
 		invalid("operation_timeout", e.Error())
 	}
-	switch v := catalogModel(m).(type) {
+	switch v := m.(type) {
 	case *connectionModel:
 		v.validate(ctx, false, d)
 	case *pipelineModel:
@@ -284,8 +282,8 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 			if e := validColumns(cols, v.Partition.ValueString()); e != nil {
 				invalid("columns", e.Error())
 			}
-			if t, ok := m.(*policyTableModel); ok && known(t.WritePolicy) && !t.Partition.IsUnknown() {
-				_, _ = t.policy(ctx, cols, d)
+			if known(v.WritePolicy) && !v.Partition.IsUnknown() {
+				_, _ = v.policy(ctx, cols, d)
 			}
 		}
 	}
@@ -303,16 +301,15 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	if r.kind != tableKind || req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}
-	nextModel, oldModel := r.model(r.preview), r.model(r.preview)
+	plan, old := &tableModel{}, &tableModel{}
 	d := &resp.Diagnostics
-	d.Append(req.Plan.Get(ctx, nextModel)...)
-	d.Append(req.State.Get(ctx, oldModel)...)
+	d.Append(req.Plan.Get(ctx, plan)...)
+	d.Append(req.State.Get(ctx, old)...)
 	if d.HasError() {
 		return
 	}
-	plan, old := catalogModel(nextModel).(*tableModel), catalogModel(oldModel).(*tableModel)
 	replacing := !plan.Project.Equal(old.Project) || !plan.NamespaceID.Equal(old.NamespaceID) || !plan.Name.Equal(old.Name) || !plan.Partition.Equal(old.Partition)
-	checkWriter(nextModel, oldModel, replacing, d)
+	checkWriter(plan, old, replacing, d)
 	// A replacement creates a fresh schema.
 	if replacing || d.HasError() {
 		return
@@ -320,9 +317,9 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	// Terraform proposes null for an omitted nested object with required
 	// children. Restoring the immutable policy at attribute level leaves all
 	// other computed values unknown. Only restore them on an actual no-op.
-	if r.preview && plan.Columns.Equal(old.Columns) && plan.History.Equal(old.History) &&
+	if plan.Columns.Equal(old.Columns) && plan.History.Equal(old.History) &&
 		plan.Target.Equal(old.Target) && plan.Timeout.Equal(old.Timeout) &&
-		nextModel.(*policyTableModel).WritePolicy.Equal(oldModel.(*policyTableModel).WritePolicy) {
+		plan.WritePolicy.Equal(old.WritePolicy) {
 		resp.Plan.Raw = req.State.Raw.Copy()
 		return
 	}

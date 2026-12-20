@@ -1,8 +1,9 @@
-# Optional, separate preview module. It creates no pipeline and launches no work.
+# Optional prerequisites. It creates no pipeline and launches no work.
 terraform {
   required_providers {
     ezghcloud = {
-      source = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
+      version = "~> 0.22.0"
     }
   }
 }

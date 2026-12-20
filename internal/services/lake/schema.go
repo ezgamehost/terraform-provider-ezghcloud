@@ -1,4 +1,4 @@
-// Package lake manages the Lake catalog and opt-in pipeline definitions.
+// Package lake manages the Lake catalog, source connections and pipeline definitions.
 // File-based definitions keep SQL out of state.
 package lake
 
@@ -33,55 +33,43 @@ type kind struct {
 var (
 	bucketKind    = kind{"table_bucket", "table-buckets", "tbk", "A Lake catalog with managed files or an existing EZGH Object Storage bucket. Destroy removes only an empty table bucket and releases its storage grant. Customer files and the underlying Object Storage bucket remain."}
 	namespaceKind = kind{"namespace", "namespaces", "lns", "An Iceberg namespace in one Lake table bucket. Destroy requires an empty namespace."}
-	tableKind     = kind{"table", "tables", "ltb", "An append-only Iceberg table. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion."}
+	tableKind     = kind{"table", "tables", "ltb", "An Iceberg table with an immutable write policy. The default is append. Create a separate table to change modes. Add nullable columns at the end and change maintenance settings in place. Destroy deletes a managed table or detaches a customer table, leaving its files in Object Storage. Use lifecycle { prevent_destroy = true } to guard important tables against replacement or deletion."}
 	replace       = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep          = []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 )
 
-func Resources(preview bool) []func() resource.Resource {
-	out := []func() resource.Resource{
+func Resources() []func() resource.Resource {
+	return []func() resource.Resource{
 		func() resource.Resource { return &catalogResource{kind: bucketKind} },
 		func() resource.Resource { return &catalogResource{kind: namespaceKind} },
-		func() resource.Resource { return &catalogResource{kind: tableKind, preview: preview} },
+		func() resource.Resource { return &catalogResource{kind: tableKind} },
+		func() resource.Resource { return &catalogResource{kind: connectionKind} },
+		func() resource.Resource { return &catalogResource{kind: pipelineKind} },
+		func() resource.Resource { return &activationResource{} },
 	}
-	if preview {
-		out = append(out,
-			func() resource.Resource { return &catalogResource{kind: connectionKind} },
-			func() resource.Resource { return &catalogResource{kind: pipelineKind} },
-			func() resource.Resource { return &activationResource{} },
-		)
-	}
-	return out
 }
 
-func DataSources(preview bool) []func() datasource.DataSource {
-	out := []func() datasource.DataSource{
+func DataSources() []func() datasource.DataSource {
+	return []func() datasource.DataSource{
 		func() datasource.DataSource { return &catalogLookup{kind: bucketKind} },
 		func() datasource.DataSource { return &catalogLookup{kind: namespaceKind} },
-		func() datasource.DataSource { return &catalogLookup{kind: tableKind, preview: preview} },
+		func() datasource.DataSource { return &catalogLookup{kind: tableKind} },
+		func() datasource.DataSource { return &catalogLookup{kind: connectionKind} },
+		func() datasource.DataSource { return &catalogLookup{kind: pipelineKind} },
+		func() datasource.DataSource { return &pipelineList{} },
+		func() datasource.DataSource { return &pipelineInspector{view: "plan"} },
+		func() datasource.DataSource { return &pipelineInspector{view: "version"} },
+		func() datasource.DataSource { return &pipelineInspector{view: "run"} },
 	}
-	if preview {
-		out = append(out,
-			func() datasource.DataSource { return &catalogLookup{kind: connectionKind} },
-			func() datasource.DataSource { return &catalogLookup{kind: pipelineKind} },
-			func() datasource.DataSource { return &pipelineList{} },
-			func() datasource.DataSource { return &pipelineInspector{view: "plan"} },
-			func() datasource.DataSource { return &pipelineInspector{view: "version"} },
-			func() datasource.DataSource { return &pipelineInspector{view: "run"} },
-		)
-	}
-	return out
 }
 
 type catalogResource struct {
 	kind
-	preview bool
-	client  *client.Client
+	client *client.Client
 }
 type catalogLookup struct {
 	kind
-	preview bool
-	client  *client.Client
+	client *client.Client
 }
 
 func (r *catalogResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -159,24 +147,19 @@ func (k kind) attributes() map[string]schema.Attribute {
 		a["partition_by_day"] = schema.StringAttribute{Optional: true, PlanModifiers: replace, Description: "Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit for an unpartitioned table. Changing it requires replacement."}
 		a["history_hours"] = schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}, Description: "Snapshot retention in hours, 24 to 720. Lake starts at 24. Omit to keep the current value."}
 		a["target_file_size_mib"] = schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}, Description: "Compaction target in MiB, 16 to 128. Lake starts at 128. Omit to keep the current value."}
+		addWriterSchema(a)
 	}
 	return a
 }
 
 func (r *catalogResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{Description: r.description, Attributes: r.attributes()}
-	if r.preview {
-		resp.Schema.Description = "A Lake table with an immutable write policy. Append is the default. Create a separate derived table to change modes."
-		addWriterSchema(resp.Schema.Attributes)
-	}
+
 }
 
 func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	a := map[string]lookup.Attribute{}
 	fields := d.attributes()
-	if d.preview {
-		addWriterSchema(fields)
-	}
 	for key, field := range fields {
 		if key == "operation_id" || key == "operation_timeout" || key == "renewal_generation" || key == "definition_sha256" || field.IsSensitive() {
 			continue

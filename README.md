@@ -10,14 +10,14 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.21.0"
+      version = "~> 0.22.0"
     }
   }
 }
 ```
 
 Run `terraform init` or `tofu init` in the configuration directory. The
-[database](examples/databases), [Lake](examples/lake) and [Warehouse](examples/warehouse)
+[database](examples/databases), [Lake](examples/lake), [Lake Pipelines](examples/lake-pipelines) and [Warehouse](examples/warehouse)
 examples use this source.
 Existing workspaces
 should keep their current source address until any state migration is planned.
@@ -122,6 +122,24 @@ the table first, save its handoff with `ezgh lake table-buckets handoffs <table-
 remove the remaining resources. Neither a namespace nor a table bucket can
 be deleted while it contains children. See the [Lake lifecycle](internal/services/lake)
 for import and replacement behavior.
+
+### Lake Pipelines
+
+Use the [pipeline example](examples/lake-pipelines) to save a draft from a
+reviewed file and read its plan. The file digest detects changes between
+plan and apply. Inline definitions can contain SQL and remain in state.
+Keep credentials out of both forms.
+
+To activate a version, review the exact plan, then pass the approved digest
+as a separate input to [the activation resource](docs/resources/lake_pipeline_activation.md).
+A schedule can start work once activated. Removing the activation from state
+leaves the selected version in place. The provider can inspect an existing
+run, but it never requests a run or a backfill on apply.
+
+The [table resource](docs/resources/lake_table.md) defaults to append.
+Choose a write policy when creating a derived table. Replacing a table with
+a pipeline writer requires releasing that writer first. Pausing leaves the
+writer assigned.
 
 ## Verification
 

@@ -1,11 +1,11 @@
-# Lake Pipelines development preview
+# Lake Pipelines
 
-These modules require a local development build with `EZGHCLOUD_LAKE_PIPELINES_PREVIEW=1` set before the plugin starts. This opt-in changes the local schemas only. Service admission is separate.
+Use the provider from the EZGH registry. The main module saves a draft, reads its plan and supports a separate activation. The optional prerequisites module manages the source connection. Review the plan before enabling activation.
 
 Run the example against local fixtures from the provider repository with Terraform and OpenTofu on PATH.
 
 ```sh
-TF_ACC=1 TOFU_ACC=1 go test -count=1 ./internal/services/lake -run '^TestLakePipelinePreviewExample$'
+TF_ACC=1 TOFU_ACC=1 go test -count=1 ./internal/services/lake -run '^TestLakePipelineExample$'
 ```
 
 The test builds the plugin, supplies a development override for `tf.ezghcloud.com/ezgamehost/ezghcloud` and uses loopback endpoints. It needs no registry initialization, cloud credentials or release.

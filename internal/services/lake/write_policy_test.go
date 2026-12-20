@@ -14,7 +14,6 @@ import (
 
 func previewFactories(t *testing.T) map[string]func() (tfprotov6.ProviderServer, error) {
 	t.Helper()
-	t.Setenv("EZGHCLOUD_LAKE_PIPELINES_PREVIEW", "1")
 	return map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(provider.New("test")())}
 }
 

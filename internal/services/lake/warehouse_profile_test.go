@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
-// Exercise both services through the same preview-enabled provider. A
+// Exercise both services through the same provider. A
 // profile may reference a Secret, but the provider never contacts Secrets,
 // opens a SQL connection, changes a Warehouse user or updates a pipeline.
 const (

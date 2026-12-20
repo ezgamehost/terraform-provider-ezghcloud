@@ -50,7 +50,6 @@ func newPreviewCLI(t *testing.T, tool string) previewCLI {
 	t.Setenv("TF_CLI_CONFIG_FILE", cfg)
 	t.Setenv("CHECKPOINT_DISABLE", "1")
 	t.Setenv("TF_IN_AUTOMATION", "1")
-	t.Setenv("EZGHCLOUD_LAKE_PIPELINES_PREVIEW", "1")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1")

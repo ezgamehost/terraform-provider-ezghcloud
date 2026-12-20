@@ -25,7 +25,7 @@ func bounded(ctx context.Context, m model, d *diag.Diagnostics) (context.Context
 
 func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]any {
 	body := map[string]any{"name": m.base().Name.ValueString()}
-	switch v := catalogModel(m).(type) {
+	switch v := m.(type) {
 	case *connectionModel:
 		return v.create(ctx, d)
 	case *bucketModel:
@@ -38,8 +38,8 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 			d.AddError("Unknown Lake columns", "The complete schema must be known when creating a table.")
 			return nil
 		}
-		if t, ok := m.(*policyTableModel); ok && known(t.WritePolicy) {
-			p, ready := t.policy(ctx, cols, d)
+		if known(v.WritePolicy) {
+			p, ready := v.policy(ctx, cols, d)
 			if !ready {
 				if !d.HasError() {
 					d.AddError("Unknown Lake write policy", "The complete write policy must be known when creating a table.")
@@ -58,7 +58,7 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 }
 
 func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	m := r.model(r.preview)
+	m := r.model()
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, m)...)
 	if !r.check(r.client, m, true, d) {
@@ -129,7 +129,7 @@ func (r *catalogResource) finishCreate(ctx context.Context, m model, state *tfsd
 	b := m.base()
 	b.Status = types.StringValue("active")
 	var history, target types.Int64
-	table, isTable := catalogModel(m).(*tableModel)
+	table, isTable := m.(*tableModel)
 	if isTable {
 		history, target = table.History, table.Target
 		if err := r.maintenance(ctx, table, nil); err != nil {
@@ -196,7 +196,7 @@ func (r *catalogResource) maintenance(ctx context.Context, desired, prior *table
 }
 
 func (r *catalogResource) schema(ctx context.Context, desired *tableModel, previous model, state *tfsdk.State, d *diag.Diagnostics) error {
-	prior := catalogModel(previous).(*tableModel)
+	prior := previous.(*tableModel)
 	if desired.Columns.Equal(prior.Columns) {
 		return nil
 	}
@@ -238,7 +238,7 @@ func (r *catalogResource) schema(ctx context.Context, desired *tableModel, previ
 }
 
 func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	plan, prior := r.model(r.preview), r.model(r.preview)
+	plan, prior := r.model(), r.model()
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, plan)...)
 	d.Append(req.State.Get(ctx, prior)...)
@@ -270,11 +270,11 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 		d.Append(resp.State.Set(ctx, prior)...)
 		return
 	}
-	checkWriter(plan, prior, false, d)
+	table, old := plan.(*tableModel), prior.(*tableModel)
+	checkWriter(table, old, false, d)
 	if d.HasError() {
 		return
 	}
-	table, old := catalogModel(plan).(*tableModel), catalogModel(prior).(*tableModel)
 	if table.Columns.Equal(old.Columns) && table.History.Equal(old.History) && table.Target.Equal(old.Target) {
 		d.Append(resp.State.Set(ctx, prior)...)
 		return
@@ -294,7 +294,7 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 }
 
 func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	m := r.model(r.preview)
+	m := r.model()
 	d := &resp.Diagnostics
 	d.Append(req.State.Get(ctx, m)...)
 	if !r.check(r.client, m, false, d) {
@@ -334,7 +334,7 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 		}
 		event = "DeletePipelineConnection"
 	}
-	if t, ok := catalogModel(m).(*tableModel); ok {
+	if t, ok := m.(*tableModel); ok {
 		if !v.writerReleased() {
 			report(d, errors.New("cannot confirm that the table is free of pipeline writers, remove any binding explicitly before destroying the table"))
 			return
@@ -342,9 +342,9 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 		// Lake increments the generation exactly once when a writer releases
 		// the table. Allow removal of the planned writer, but never a second
 		// claim and release that leaves the table looking free again.
-		if before, ok := m.(*policyTableModel); ok && known(before.WriterGeneration) {
-			want := before.WriterGeneration.ValueInt64()
-			if known(before.WriterPipelineID) {
+		if known(t.WriterGeneration) {
+			want := t.WriterGeneration.ValueInt64()
+			if known(t.WriterPipelineID) {
 				want++
 			}
 			if want != v.WriterGeneration {

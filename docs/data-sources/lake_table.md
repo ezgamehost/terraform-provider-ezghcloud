@@ -47,6 +47,10 @@ data "ezghcloud_lake_table" "example" {
 - `table_bucket_id` (String) Lake table bucket (tbk_).
 - `table_uuid` (String) Iceberg table UUID.
 - `target_file_size_mib` (Number) Current target file size in MiB.
+- `write_policy` (Object) Immutable policy. Omit to append on creation or keep the existing policy on import. (see [below for nested schema](#nestedatt--write_policy))
+- `writer_generation` (Number) Current writer generation.
+- `writer_pipeline_id` (String) Pipeline that owns this table, including while paused.
+- `writer_status` (String) open, unmaintained or managed.
 
 <a id="nestedatt--columns"></a>
 ### Nested Schema for `columns`
@@ -56,3 +60,13 @@ Read-Only:
 - `name` (String)
 - `required` (Boolean)
 - `type` (String)
+
+
+<a id="nestedatt--write_policy"></a>
+### Nested Schema for `write_policy`
+
+Read-Only:
+
+- `day_column` (String)
+- `key` (List of String)
+- `mode` (String)
