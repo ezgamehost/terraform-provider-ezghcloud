@@ -43,7 +43,7 @@ func autoModeBlock() schema.SingleNestedBlock {
 			"node_bot":                  schema.StringAttribute{Optional: true, Description: "Required when this block is present. Worker Bot (bot_). The caller and cluster Bot need bots.pass on it. Fixed at creation."},
 			"worker_limit":              schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(5), Description: "Total worker ceiling, including one replacement slot, from 5 to 201. Defaults to 5. Changes in place."},
 			"applied_defer_minor_until": schema.StringAttribute{Computed: true, Description: "Last deferral read from Auto Mode, in UTC. Check this value and the policy ETag if applying a deferral during creation reports a warning."},
-			"defer_minor_until":         schema.StringAttribute{Optional: true, Description: "Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Omit to clear the deferral. Changes in place."},
+			"defer_minor_until":         schema.StringAttribute{Optional: true, Description: "Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Use a future instant when creating the cluster. An elapsed deferral remains in configuration but no longer delays upgrades. Omit to clear. Changes in place."},
 			"status":                    schema.StringAttribute{Computed: true, Description: "Current Auto Mode readiness."},
 			"current_version":           schema.StringAttribute{Computed: true, Description: "Running Kubernetes minor version, including automatic upgrades."},
 			"generation":                schema.Int64Attribute{Computed: true, Description: "Requested policy generation."},
@@ -75,12 +75,17 @@ func validatePolicy(m *autoModeModel, d *diag.Diagnostics) {
 // Check a new cluster before POST and again before the follow-up PUT. A
 // historical setting on an existing cluster must not prevent refresh.
 func checkNewDeferral(m *autoModeModel, d *diag.Diagnostics) {
-	if m != nil && known(m.DeferMinorUntil) {
-		at, err := time.Parse(time.RFC3339Nano, m.DeferMinorUntil.ValueString())
-		if err == nil && !at.After(time.Now()) {
-			d.AddAttributeError(path.Root("auto_mode").AtName("defer_minor_until"), "Deferral must be in the future", "Set a future time within the version's support period or omit defer_minor_until.")
-		}
+	if m != nil && expiredDeferral(m.DeferMinorUntil) {
+		d.AddAttributeError(path.Root("auto_mode").AtName("defer_minor_until"), "Deferral must be in the future", "Set a future time within the version's support period or omit defer_minor_until.")
 	}
+}
+
+func expiredDeferral(v types.String) bool {
+	if !known(v) {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, v.ValueString())
+	return err == nil && !at.After(time.Now())
 }
 
 func deferral(raw string) (string, error) {
@@ -140,6 +145,11 @@ func (v *autoModeView) model(tag, version string, prior *autoModeModel, d *diag.
 		NodeBot: types.StringValue(v.NodeBot), WorkerLimit: types.Int64Value(v.WorkerLimit),
 		Generation: types.Int64Value(v.Generation), ObservedGeneration: types.Int64Value(v.ObservedGeneration),
 		DeferMinorUntil: types.StringPointerValue(v.DeferMinorUntil), AppliedDeferral: types.StringPointerValue(v.DeferMinorUntil),
+	}
+	if v.DeferMinorUntil == nil && prior != nil && expiredDeferral(prior.DeferMinorUntil) {
+		// Upgrades clear elapsed deadlines. Keep the configured spelling so
+		// Terraform won't try to reinstate it. AppliedDeferral stays null.
+		m.DeferMinorUntil = prior.DeferMinorUntil
 	}
 	if v.DeferMinorUntil != nil {
 		next, err := deferral(*v.DeferMinorUntil)
@@ -236,7 +246,7 @@ func (r *clusterResource) changePolicy(ctx context.Context, m *clusterModel, pri
 		return
 	}
 	var until any
-	if known(desired.DeferMinorUntil) {
+	if known(desired.DeferMinorUntil) && !expiredDeferral(desired.DeferMinorUntil) {
 		canonical, err := deferral(desired.DeferMinorUntil.ValueString())
 		if err != nil {
 			apiError(d, err)

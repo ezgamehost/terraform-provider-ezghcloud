@@ -77,8 +77,9 @@ resource "ezghcloud_kubernetes_cluster" "shop" {
 	second := config("1.38", `auto_mode {
  node_bot = "bot_nodes0000001"
  worker_limit = 9
- defer_minor_until = "2027-05-01T04:00:00Z"
+ defer_minor_until = "2099-05-01T04:00:00Z"
  }`)
+	expired := strings.Replace(strings.Replace(second, "2099-05-01", "2000-05-01", 1), "worker_limit = 9", "worker_limit = 8", 1)
 	standard := config("1.39", "")
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: first, Check: resource.ComposeAggregateTestCheckFunc(
@@ -96,7 +97,7 @@ resource "ezghcloud_kubernetes_cluster" "shop" {
 			resource.TestCheckResourceAttr(c, "auto_mode.worker_limit", "9"),
 			resource.TestCheckResourceAttr(c, "auto_mode.pools.large.max_size", "2"),
 			resource.TestCheckResourceAttr(c, "auto_mode.generation", "2"),
-			resource.TestCheckResourceAttr(c, "auto_mode.defer_minor_until", "2027-05-01T04:00:00Z"),
+			resource.TestCheckResourceAttr(c, "auto_mode.defer_minor_until", "2099-05-01T04:00:00Z"),
 		)},
 		{PreConfig: func() {
 			f.mu.Lock()
@@ -107,10 +108,23 @@ resource "ezghcloud_kubernetes_cluster" "shop" {
 		{Config: strings.Replace(second, "worker_limit = 9", "worker_limit = 4", 1), ExpectError: regexp.MustCompile("Invalid worker limit")},
 		{Config: strings.Replace(second, "bot_nodes0000001", "bot_nodes0000002", 1), ExpectError: regexp.MustCompile("node_bot can't change")},
 		{Config: standard, ExpectError: regexp.MustCompile("Release Auto Mode first")},
+		{Config: expired, ConfigPlanChecks: action(c, plancheck.ResourceActionUpdate), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(c, "auto_mode.defer_minor_until", "2000-05-01T04:00:00Z"),
+			resource.TestCheckNoResourceAttr(c, "auto_mode.applied_defer_minor_until"),
+			func(*terraform.State) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if f.auto.deferred != nil || f.auto.workerLimit != 8 {
+					return fmt.Errorf("expired deferral sent on scale: %#v", f.auto)
+				}
+				return nil
+			},
+		)},
+		{Config: expired, ConfigPlanChecks: action(c, plancheck.ResourceActionNoop)},
 		{Config: first, ConfigPlanChecks: action(c, plancheck.ResourceActionUpdate), Check: resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr(c, "version", "1.38"), resource.TestCheckResourceAttr(c, "auto_mode.current_version", "1.39"),
 			func(*terraform.State) error {
-				if f.count("POST clusters") != 1 || f.count("PATCH clusters") != 0 || f.count("PUT auto-mode") != 2 {
+				if f.count("POST clusters") != 1 || f.count("PATCH clusters") != 0 || f.count("PUT auto-mode") != 3 {
 					return fmt.Errorf("unexpected writes: %v", f.calls)
 				}
 				return nil

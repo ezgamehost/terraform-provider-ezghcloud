@@ -74,7 +74,7 @@ func TestAutoModeConditionalUpdate(t *testing.T) {
 			t.Errorf("improper write: %s %s %q", r.Method, r.URL.Path, r.Header.Get("If-Match"))
 		}
 		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["workerLimit"] != float64(7) || body["deferMinorUntil"] != "2027-02-18T12:00:00.000Z" {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["workerLimit"] != float64(7) || body["deferMinorUntil"] != "2099-02-18T12:00:00.000Z" {
 			t.Errorf("body %v: %v", body, err)
 		}
 		w.WriteHeader(412)
@@ -85,7 +85,7 @@ func TestAutoModeConditionalUpdate(t *testing.T) {
 	prior := autoModeModel{NodeBot: types.StringValue("bot_aaaaaaaaaaaa"), WorkerLimit: types.Int64Value(5), ETag: types.StringValue(`"policy-2"`), Pools: types.MapNull(poolType)}
 	m.AutoMode = &prior
 	next := prior
-	next.DeferMinorUntil = types.StringValue("2027-02-18T04:00:00-08:00")
+	next.DeferMinorUntil = types.StringValue("2099-02-18T04:00:00-08:00")
 	next.WorkerLimit = types.Int64Value(7)
 	plan := m
 	plan.AutoMode = &next
@@ -173,6 +173,10 @@ func TestAutoReadDoesNotWaitForWorkers(t *testing.T) {
 	var reads atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == "PATCH":
+			w.Header().Set("Location", "/v1/organizations/org_test/operations/op1")
+			w.WriteHeader(202)
+			fmt.Fprint(w, `{"id":"op1","status":"queued","target":{"resourceName":"ezgh:us-west-1:org_test:prj_test:kcl_123456789abc"}}`)
 		case strings.Contains(r.URL.Path, "/operations/"):
 			fmt.Fprint(w, `{"id":"op1","status":"succeeded"}`)
 		case strings.HasSuffix(r.URL.Path, "/auto-mode"):
@@ -194,6 +198,25 @@ func TestAutoReadDoesNotWaitForWorkers(t *testing.T) {
 	r.Read(t.Context(), resource.ReadRequest{State: state}, &resp)
 	if len(resp.Diagnostics) != 0 || reads.Load() != 2 {
 		t.Fatalf("read waited for degraded workers: %v", resp.Diagnostics)
+	}
+	for _, setting := range []string{"timeout", "public_endpoint"} {
+		t.Run(setting, func(t *testing.T) {
+			var plan clusterModel
+			if d := resp.State.Get(t.Context(), &plan); d.HasError() {
+				t.Fatal(d)
+			}
+			if setting == "timeout" {
+				plan.OperationTimeout = types.StringValue("350ms")
+			} else {
+				plan.PublicAccessCIDRs = listValue(t.Context(), []string{"203.0.113.4/32"})
+			}
+			p := asState(t, r, plan)
+			out := resource.UpdateResponse{State: resp.State}
+			r.Update(t.Context(), resource.UpdateRequest{State: resp.State, Plan: tfsdk.Plan{Schema: p.Schema, Raw: p.Raw}}, &out)
+			if len(out.Diagnostics) != 0 {
+				t.Fatalf("%s update waited for unrelated worker readiness: %v", setting, out.Diagnostics)
+			}
+		})
 	}
 }
 func TestAutoReplacementRejectedAtPlan(t *testing.T) {

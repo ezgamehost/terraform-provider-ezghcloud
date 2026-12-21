@@ -326,7 +326,7 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	if len(body) == 0 { // only provider settings changed
 		m.OperationID = old.OperationID
-		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, true)
+		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, false)
 		return
 	}
 	p := clusterPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString())
@@ -351,7 +351,7 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 		r.changePolicy(ctx, &m, old.AutoMode, &resp.State, &resp.Diagnostics)
 		return
 	}
-	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, true)
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, false)
 }
 
 func (r *clusterResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

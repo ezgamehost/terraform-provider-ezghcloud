@@ -82,7 +82,7 @@ output "general_node_group" {
 
 Optional:
 
-- `defer_minor_until` (String) Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Omit to clear the deferral. Changes in place.
+- `defer_minor_until` (String) Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Use a future instant when creating the cluster. An elapsed deferral remains in configuration but no longer delays upgrades. Omit to clear. Changes in place.
 - `node_bot` (String) Required when this block is present. Worker Bot (bot_). The caller and cluster Bot need bots.pass on it. Fixed at creation.
 - `worker_limit` (Number) Total worker ceiling, including one replacement slot, from 5 to 201. Defaults to 5. Changes in place.
 

@@ -55,7 +55,10 @@ deferral in place. A concurrent change requires a fresh plan. The provider refus
 rename or project change while Auto Mode manages the cluster.
 
 Use a future instant for a new cluster's deferral. The provider applies it after the initial
-policy is ready. If a policy read or update fails after creation, the cluster stays in state.
+policy is ready. On an existing cluster, an elapsed deadline stays in configuration even
+after an upgrade clears the applied deferral. Increasing the worker limit then sends no
+deferral. Only creation and changes to Auto Mode policy wait for the workers to be ready.
+If a policy read or update fails after creation, the cluster stays in state.
 Check `auto_mode.applied_defer_minor_until` and the policy ETag, refresh and review a new
 plan to retry the change in place.
 
