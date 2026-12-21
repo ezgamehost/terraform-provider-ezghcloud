@@ -21,6 +21,7 @@ import (
 type autoModeModel struct {
 	NodeBot            types.String `tfsdk:"node_bot"`
 	WorkerLimit        types.Int64  `tfsdk:"worker_limit"`
+	AppliedDeferral    types.String `tfsdk:"applied_defer_minor_until"`
 	DeferMinorUntil    types.String `tfsdk:"defer_minor_until"`
 	CurrentVersion     types.String `tfsdk:"current_version"`
 	Status             types.String `tfsdk:"status"`
@@ -39,15 +40,16 @@ func autoModeBlock() schema.SingleNestedBlock {
 	return schema.SingleNestedBlock{
 		Description: "Opt in to managed worker pools, repairs and upgrades when creating the cluster. Two general workers start immediately. Release Auto Mode explicitly before removing the block or destroying the cluster. The cluster and workers can still incur charges after release.",
 		Attributes: map[string]schema.Attribute{
-			"node_bot":            schema.StringAttribute{Optional: true, Description: "Required when this block is present. Worker Bot (bot_). The caller and cluster Bot need bots.pass on it. Fixed at creation."},
-			"worker_limit":        schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(5), Description: "Total worker ceiling, including one replacement slot, from 5 to 201. Defaults to 5. Changes in place."},
-			"defer_minor_until":   schema.StringAttribute{Optional: true, Description: "Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Omit to clear the deferral. Changes in place."},
-			"status":              schema.StringAttribute{Computed: true, Description: "Current Auto Mode readiness."},
-			"current_version":     schema.StringAttribute{Computed: true, Description: "Running Kubernetes minor version, including automatic upgrades."},
-			"generation":          schema.Int64Attribute{Computed: true, Description: "Requested policy generation."},
-			"observed_generation": schema.Int64Attribute{Computed: true, Description: "Policy generation observed by Kubernetes."},
-			"etag":                schema.StringAttribute{Computed: true, Description: "Policy ETag used for conditional updates. Replan after a concurrent policy change."},
-			"pools":               schema.MapAttribute{Computed: true, ElementType: poolType, Description: "Managed worker pools keyed by general and large. Each includes node_group_id, auto_scaling_group_id, instance_type, min_size and max_size. Auto Mode owns worker counts."},
+			"node_bot":                  schema.StringAttribute{Optional: true, Description: "Required when this block is present. Worker Bot (bot_). The caller and cluster Bot need bots.pass on it. Fixed at creation."},
+			"worker_limit":              schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(5), Description: "Total worker ceiling, including one replacement slot, from 5 to 201. Defaults to 5. Changes in place."},
+			"applied_defer_minor_until": schema.StringAttribute{Computed: true, Description: "Last deferral read from Auto Mode, in UTC. Check this value and the policy ETag if applying a deferral during creation reports a warning."},
+			"defer_minor_until":         schema.StringAttribute{Optional: true, Description: "Defer an automatic minor upgrade until an RFC 3339 instant within this version's support period. Omit to clear the deferral. Changes in place."},
+			"status":                    schema.StringAttribute{Computed: true, Description: "Current Auto Mode readiness."},
+			"current_version":           schema.StringAttribute{Computed: true, Description: "Running Kubernetes minor version, including automatic upgrades."},
+			"generation":                schema.Int64Attribute{Computed: true, Description: "Requested policy generation."},
+			"observed_generation":       schema.Int64Attribute{Computed: true, Description: "Policy generation observed by Kubernetes."},
+			"etag":                      schema.StringAttribute{Computed: true, Description: "Policy ETag used for conditional updates. Replan after a concurrent policy change."},
+			"pools":                     schema.MapAttribute{Computed: true, ElementType: poolType, Description: "Managed worker pools keyed by general and large. Each includes node_group_id, auto_scaling_group_id, instance_type, min_size and max_size. Auto Mode owns worker counts."},
 		},
 	}
 }
@@ -66,6 +68,17 @@ func validatePolicy(m *autoModeModel, d *diag.Diagnostics) {
 	if known(m.DeferMinorUntil) {
 		if _, err := deferral(m.DeferMinorUntil.ValueString()); err != nil {
 			d.AddAttributeError(root.AtName("defer_minor_until"), "Invalid minor deferral", err.Error())
+		}
+	}
+}
+
+// Check a new cluster before POST and again before the follow-up PUT. A
+// historical setting on an existing cluster must not prevent refresh.
+func checkNewDeferral(m *autoModeModel, d *diag.Diagnostics) {
+	if m != nil && known(m.DeferMinorUntil) {
+		at, err := time.Parse(time.RFC3339Nano, m.DeferMinorUntil.ValueString())
+		if err == nil && !at.After(time.Now()) {
+			d.AddAttributeError(path.Root("auto_mode").AtName("defer_minor_until"), "Deferral must be in the future", "Set a future time within the version's support period or omit defer_minor_until.")
 		}
 	}
 }
@@ -126,7 +139,7 @@ func (v *autoModeView) model(tag, version string, prior *autoModeModel, d *diag.
 		ETag: types.StringValue(tag), Status: types.StringValue(v.Status), CurrentVersion: types.StringValue(version),
 		NodeBot: types.StringValue(v.NodeBot), WorkerLimit: types.Int64Value(v.WorkerLimit),
 		Generation: types.Int64Value(v.Generation), ObservedGeneration: types.Int64Value(v.ObservedGeneration),
-		DeferMinorUntil: types.StringPointerValue(v.DeferMinorUntil),
+		DeferMinorUntil: types.StringPointerValue(v.DeferMinorUntil), AppliedDeferral: types.StringPointerValue(v.DeferMinorUntil),
 	}
 	if v.DeferMinorUntil != nil {
 		next, err := deferral(*v.DeferMinorUntil)
@@ -241,6 +254,55 @@ func (r *clusterResource) changePolicy(ctx context.Context, m *clusterModel, pri
 	m.OperationID = operationID(out)
 	d.Append(setKnown(ctx, state, m)...)
 	if !d.HasError() && finish(ctx, r.client, out, m.ID.ValueString(), m.OperationID.ValueString(), "Auto Mode", d) {
-		r.refresh(ctx, m, state, d)
+		r.refresh(ctx, m, state, d, true)
 	}
+}
+
+// finishAutoCreate runs only after the control-plane operation succeeded and
+// its ID was saved. Failing a later policy read or write must not taint that
+// cluster. Keep the last observed policy and recover in place on the next plan.
+func (r *clusterResource) finishAutoCreate(ctx context.Context, m *clusterModel, resp *resource.CreateResponse) {
+	wanted := m.AutoMode
+	var follow diag.Diagnostics
+	// Keep intermediate writes separate from the saved cluster identity.
+	scratch := tfsdk.State{Schema: resp.State.Schema}
+	readCtx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &follow)
+	r.refresh(readCtx, m, &scratch, &follow, true)
+	cancel()
+	if !follow.HasError() {
+		observed := m.AutoMode
+		switch {
+		case observed == nil || !observed.WorkerLimit.Equal(wanted.WorkerLimit) || !observed.NodeBot.Equal(wanted.NodeBot) || observed.Generation.ValueInt64() != 1:
+			follow.AddWarning("Auto Mode changed during creation", "Review the current worker limit and any deferral before applying another change.")
+		case !known(wanted.DeferMinorUntil):
+			// No further policy change requested.
+		case ctx.Err() != nil:
+			follow.AddWarning("Deferral pending", "The create request ended before the deferral was applied.")
+		case observed.Status.ValueString() != "ready" || !observed.ObservedGeneration.Equal(observed.Generation) || follow.WarningsCount() != 0:
+			follow.AddWarning("Deferral pending", "The initial policy is not ready. Refresh and apply the deferral after the workers become ready.")
+		default:
+			checkNewDeferral(wanted, &follow)
+			if !follow.HasError() {
+				// The policy operation has its own timeout, starting now.
+				changeCtx, stop := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &follow)
+				desired := *observed
+				desired.DeferMinorUntil = wanted.DeferMinorUntil
+				m.AutoMode = &desired
+				r.changePolicy(changeCtx, m, observed, &scratch, &follow)
+				stop()
+			}
+		}
+	}
+	for _, message := range follow {
+		resp.Diagnostics.AddWarning(message.Summary(), fmt.Sprintf("Cluster %s was created. %s Check the observed policy and refresh the plan before retrying.", m.ID.ValueString(), message.Detail()))
+	}
+	if len(follow) > 0 && m.AutoMode != nil {
+		// Terraform requires configured arguments to agree with the plan
+		// on a successful create. Keep observed fields and the actual applied
+		// deferral separate. Read reconciles arguments on the next refresh.
+		m.AutoMode.NodeBot = wanted.NodeBot
+		m.AutoMode.WorkerLimit = wanted.WorkerLimit
+		m.AutoMode.DeferMinorUntil = wanted.DeferMinorUntil
+	}
+	resp.Diagnostics.Append(setKnown(ctx, &resp.State, m)...)
 }

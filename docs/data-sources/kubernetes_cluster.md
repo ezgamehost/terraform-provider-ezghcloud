@@ -34,7 +34,7 @@ Read an EZGH Kubernetes cluster by its ID: endpoint_hostname and certificate_aut
 - `logging_types` (Set of String) Control-plane log types sent to logging_project_id's Obs: api (kube-apiserver's logs), audit (kube-apiserver's audit log), authenticator (one entry per sign-in: who and whether it succeeded, never the token), controllerManager and scheduler. Billed as that project's log ingest. Changes in place.
 - `maintenance_window_day` (String) Day of the weekly 4-hour maintenance window, monday to sunday. Set with maintenance_window_start_hour; left out at create, EZGH picks one; removed later, the last window stays.
 - `maintenance_window_start_hour` (Number) Start hour (UTC, 0 to 23) of the maintenance window.
-- `name` (String) Cluster name. Changing it replaces the cluster.
+- `name` (String) Cluster name.
 - `node_firewall_id` (String) Firewall (fwl_) the cluster's nodes are in.
 - `oidc_issuer` (String) The cluster's service account token issuer, for other OIDC relying parties.
 - `organization_id` (String) Organization managed by the configured provider.

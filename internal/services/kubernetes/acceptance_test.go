@@ -30,11 +30,12 @@ var factories = map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud":
 // fixture is kubernetes-api over memory: clusters, node groups and add-ons answer 202 and their
 // operations succeed at once; access entries and pod identity associations are synchronous.
 type fixture struct {
-	auto    autoFixture
-	mu      sync.Mutex
-	objects map[string]map[string]any // by slug
-	next    int
-	calls   []string
+	auto              autoFixture
+	rejectFirstPolicy bool
+	mu                sync.Mutex
+	objects           map[string]map[string]any // by slug
+	next              int
+	calls             []string
 	*httptest.Server
 }
 
@@ -81,6 +82,11 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		cluster, collection, rest = rest[0], rest[1], rest[2:]
 		if f.objects[cluster] != nil && collection == "auto-mode" && len(rest) == 0 && f.auto.created {
 			f.calls = append(f.calls, r.Method+" "+collection)
+			if f.rejectFirstPolicy && r.Method == "PUT" {
+				f.rejectFirstPolicy = false
+				fail(412, "stale_policy")
+				return
+			}
 			f.auto.serve(w, r, body, send, accepted, cluster)
 			return
 		}

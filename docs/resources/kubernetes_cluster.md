@@ -39,8 +39,8 @@ output "general_node_group" {
 ### Required
 
 - `bot_id` (String) Cluster Bot (bot_): load balancers, volumes and node capacity the cluster makes are made as this Bot. Needs KubernetesClusterAccess, and the caller needs bots.pass on it. It can't change after create: replacing a cluster would lose its workloads, so a change is refused at plan.
-- `name` (String) Cluster name. Changing it replaces the cluster.
-- `project_id` (String) Project identifier. Changing it replaces the cluster.
+- `name` (String) Cluster name. Changing it replaces a Standard cluster. Release Auto Mode before replacing a managed cluster.
+- `project_id` (String) Project identifier. Changing it replaces a Standard cluster. Release Auto Mode before replacing a managed cluster.
 - `subnet_id` (String) Subnet (sbn_) the endpoint's private addresses live in. Its route table must send 0.0.0.0/0 to a Network Gateway. It can't change after create: replacing a cluster would lose its workloads, so a change is refused at plan.
 
 ### Optional
@@ -88,6 +88,7 @@ Optional:
 
 Read-Only:
 
+- `applied_defer_minor_until` (String) Last deferral read from Auto Mode, in UTC. Check this value and the policy ETag if applying a deferral during creation reports a warning.
 - `current_version` (String) Running Kubernetes minor version, including automatic upgrades.
 - `etag` (String) Policy ETag used for conditional updates. Replan after a concurrent policy change.
 - `generation` (Number) Requested policy generation.

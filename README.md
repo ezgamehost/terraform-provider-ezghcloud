@@ -51,7 +51,13 @@ before applying. Keep the provider's node group resources separate from managed 
 Use `auto_mode.pools` for node group IDs, scaling group IDs and bounds. Read
 `auto_mode.current_version` for the running minor version. The resource's `version` is the
 starting version while management is active. Change the worker limit or a minor upgrade
-deferral in place. A concurrent change requires a fresh plan.
+deferral in place. A concurrent change requires a fresh plan. The provider refuses a
+rename or project change while Auto Mode manages the cluster.
+
+Use a future instant for a new cluster's deferral. The provider applies it after the initial
+policy is ready. If a policy read or update fails after creation, the cluster stays in state.
+Check `auto_mode.applied_defer_minor_until` and the policy ETag, refresh and review a new
+plan to retry the change in place.
 
 To return to Standard, unlink any Git delivery bindings and use
 `ezgh kubernetes auto-mode release --cluster <cluster> --wait` to review and accept the

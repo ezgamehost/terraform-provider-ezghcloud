@@ -120,3 +120,41 @@ resource "ezghcloud_kubernetes_cluster" "shop" {
 		{Config: first, ExpectError: regexp.MustCompile("Auto Mode requires a new cluster")},
 	}})
 }
+
+func TestAccAutoCreatePolicyRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.mu.Lock()
+	f.rejectFirstPolicy = true
+	f.mu.Unlock()
+	cfg := f.provider() + `
+resource "ezghcloud_kubernetes_cluster" "app" {
+ project_id = "prj_test"
+ name = "service"
+ version = "1.38"
+ subnet_id = "sbn_123456789abc"
+ bot_id = "bot_cluster00001"
+ %s
+}`
+	managed := fmt.Sprintf(cfg, `auto_mode {
+   node_bot = "bot_nodes0000001"
+   defer_minor_until = "2099-08-09T00:00:00Z"
+ }`)
+	c := "ezghcloud_kubernetes_cluster.app"
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: managed, ExpectNonEmptyPlan: true, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(c, "status", "active"),
+			resource.TestCheckResourceAttr(c, "auto_mode.generation", "1"),
+			resource.TestCheckNoResourceAttr(c, "auto_mode.applied_defer_minor_until"),
+			resource.TestCheckResourceAttr(c, "auto_mode.etag", `"policy-1"`))},
+		{Config: managed, ConfigPlanChecks: action(c, plancheck.ResourceActionUpdate), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(c, "auto_mode.generation", "2"),
+			resource.TestCheckResourceAttr(c, "auto_mode.applied_defer_minor_until", "2099-08-09T00:00:00.000Z"),
+			resource.TestCheckResourceAttr(c, "auto_mode.defer_minor_until", "2099-08-09T00:00:00Z"))},
+		{PreConfig: func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.auto.released = true
+			f.objects["kcl_000000000001"]["autoMode"] = false
+		}, Config: fmt.Sprintf(cfg, ""), ConfigPlanChecks: action(c, plancheck.ResourceActionNoop)},
+	}})
+}

@@ -104,9 +104,9 @@ func (*clusterResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		"auto_mode_enabled":      schema.BoolAttribute{Computed: true, Description: "Whether Auto Mode currently manages this cluster."},
 		"id":                     computed("Cluster ID (kcl_).", true),
 		"organization_id":        computed("Organization managed by the configured provider.", true),
-		"project_id":             schema.StringAttribute{Required: true, Description: "Project identifier. Changing it replaces the cluster.", PlanModifiers: replace},
+		"project_id":             schema.StringAttribute{Required: true, Description: "Project identifier. Changing it replaces a Standard cluster. Release Auto Mode before replacing a managed cluster.", PlanModifiers: replace},
 		"resource_name":          computed("IAM resource name.", true),
-		"name":                   schema.StringAttribute{Required: true, Description: "Cluster name. Changing it replaces the cluster.", PlanModifiers: replace},
+		"name":                   schema.StringAttribute{Required: true, Description: "Cluster name. Changing it replaces a Standard cluster. Release Auto Mode before replacing a managed cluster.", PlanModifiers: replace},
 		"version":                schema.StringAttribute{Optional: true, Computed: true, Description: "Kubernetes minor version, such as 1.38. For Auto Mode, this is the starting version. Read auto_mode.current_version for the running version. Standard upgrades in place one minor at a time. Downgrades are refused at plan.", PlanModifiers: keepString},
 		"patch_version":          computed("The patch release the control plane runs; EZGH updates it in the weekly maintenance window.", false),
 		"vpc_id":                 computed("VPC of the subnet.", true),
@@ -151,6 +151,11 @@ func minor(v string) int {
 
 func (r *clusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.State.Raw.IsNull() {
+		if !req.Plan.Raw.IsNull() {
+			var m clusterModel
+			resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+			checkNewDeferral(m.AutoMode, &resp.Diagnostics)
+		}
 		return
 	}
 	if req.Plan.Raw.IsNull() {
@@ -179,6 +184,11 @@ func (r *clusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		}
 	}
 	if state.AutoMode != nil && plan.AutoMode != nil {
+		for key, pair := range map[string][2]types.String{"name": {state.Name, plan.Name}, "project_id": {state.ProjectID, plan.ProjectID}} {
+			if !pair[0].Equal(pair[1]) {
+				resp.Diagnostics.AddAttributeError(path.Root(key), "Release Auto Mode first", "Changing "+key+" would replace a managed cluster. Create a separate cluster or explicitly release Auto Mode and migrate the workloads before replacement.")
+			}
+		}
 		if !plan.Version.Equal(state.Version) {
 			resp.Diagnostics.AddAttributeError(path.Root("version"), "Auto Mode manages upgrades", "Keep version at its starting value and set auto_mode.defer_minor_until to defer a minor upgrade.")
 		}
@@ -200,6 +210,7 @@ func (r *clusterResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
 		return
 	}
+	requestCtx := ctx
 	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &resp.Diagnostics)
 	defer cancel()
 	body := map[string]any{"name": m.Name.ValueString(), "subnet": m.SubnetID.ValueString(), "bot": m.BotID.ValueString(),
@@ -207,6 +218,7 @@ func (r *clusterResource) Create(ctx context.Context, req resource.CreateRequest
 	requested := m.AutoMode
 	if requested != nil {
 		validatePolicy(requested, &resp.Diagnostics)
+		checkNewDeferral(requested, &resp.Diagnostics)
 		if !known(requested.NodeBot) || !known(requested.WorkerLimit) {
 			resp.Diagnostics.AddError("Missing Auto Mode settings", "Set node_bot and a valid worker_limit.")
 		}
@@ -237,18 +249,11 @@ func (r *clusterResource) Create(ctx context.Context, req resource.CreateRequest
 	if !startAsync(ctx, r.client, client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "clusters"), body, &m.ID, &m.OperationID, &resp.State, &m, "Cluster", &resp.Diagnostics) {
 		return
 	}
-	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
-	// Creation accepts only worker policy. A requested deferral is a separate
-	// conditional update after the initial policy has been read back.
-	if !resp.Diagnostics.HasError() && requested != nil && known(requested.DeferMinorUntil) && m.AutoMode != nil {
-		observed := m.AutoMode
-		if !observed.WorkerLimit.Equal(requested.WorkerLimit) || !observed.NodeBot.Equal(requested.NodeBot) || observed.Generation.ValueInt64() != 1 {
-			resp.Diagnostics.AddError("Auto Mode changed during creation", "Review a new plan before applying the deferral.")
-			return
-		}
-		m.AutoMode = requested
-		r.changePolicy(ctx, &m, observed, &resp.State, &resp.Diagnostics)
+	if requested != nil {
+		r.finishAutoCreate(requestCtx, &m, resp)
+		return
 	}
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, false)
 }
 
 func loggingBody(ctx context.Context, m clusterModel, d *diag.Diagnostics) map[string]any {
@@ -274,7 +279,7 @@ func (r *clusterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if waitMoving(ctx, r.client, v.Status, m.OperationID, m.OperationTimeout, clusterTimeout, &resp.Diagnostics) {
 		waitCtx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &resp.Diagnostics)
 		defer cancel()
-		r.refresh(waitCtx, &m, &resp.State, &resp.Diagnostics)
+		r.refresh(waitCtx, &m, &resp.State, &resp.Diagnostics, false)
 	}
 }
 
@@ -321,7 +326,7 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	if len(body) == 0 { // only provider settings changed
 		m.OperationID = old.OperationID
-		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, true)
 		return
 	}
 	p := clusterPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString())
@@ -346,7 +351,7 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 		r.changePolicy(ctx, &m, old.AutoMode, &resp.State, &resp.Diagnostics)
 		return
 	}
-	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics, true)
 }
 
 func (r *clusterResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -372,14 +377,14 @@ func (r *clusterResource) ImportState(ctx context.Context, req resource.ImportSt
 }
 
 // refresh reads the cluster into m and state after an operation.
-func (r *clusterResource) refresh(ctx context.Context, m *clusterModel, state *tfsdk.State, d *diag.Diagnostics) {
+func (r *clusterResource) refresh(ctx context.Context, m *clusterModel, state *tfsdk.State, d *diag.Diagnostics, wait bool) {
 	var v clusterView
 	if err := get(ctx, r.client, clusterPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString()), "kcl_", &v); err != nil {
 		apiError(d, err)
 		return
 	}
 	m.fromAPI(ctx, v, r.client.OrganizationID)
-	r.readAuto(ctx, m, v, true, d)
+	r.readAuto(ctx, m, v, wait, d)
 	if !d.HasError() {
 		d.Append(state.Set(ctx, m)...)
 	}
