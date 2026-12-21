@@ -36,6 +36,29 @@ lookup data sources where supported.
 
 See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-design.md).
 
+## Kubernetes Auto Mode
+
+The source checkout supports an optional [Auto Mode block](docs/resources/kubernetes_cluster.md)
+for new clusters on an eligible Kubernetes version and project. Until a signed release includes
+this block, use a local development override for this checkout.
+
+Set `auto_mode.node_bot` to a worker Bot and give the cluster Bot permission to pass it.
+A default limit of five includes three general slots, one large slot and a replacement slot.
+Two general workers start immediately. Leave the public endpoint closed by default or set
+`public_access_cidrs` to an explicit list of trusted addresses. Review the plan and charges
+before applying. Keep the provider's node group resources separate from managed pools.
+
+Use `auto_mode.pools` for node group IDs, scaling group IDs and bounds. Read
+`auto_mode.current_version` for the running minor version. The resource's `version` is the
+starting version while management is active. Change the worker limit or a minor upgrade
+deferral in place. A concurrent change requires a fresh plan.
+
+To return to Standard, unlink any Git delivery bindings and use
+`ezgh kubernetes auto-mode release --cluster <cluster> --wait` to review and accept the
+handoff. After the handoff, remove the block, set the cluster version to its current minor
+and refresh the plan. Workers stay in your account and charges continue until you remove them.
+Delete retained node groups before destroying the cluster.
+
 ## Kubernetes Sandbox profiles
 
 Starting with v0.23.0, use [Sandbox profiles](docs/resources/kubernetes_sandbox_profile.md)

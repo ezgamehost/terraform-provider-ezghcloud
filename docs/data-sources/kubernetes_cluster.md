@@ -22,6 +22,7 @@ Read an EZGH Kubernetes cluster by its ID: endpoint_hostname and certificate_aut
 
 ### Read-Only
 
+- `auto_mode_enabled` (Boolean) Whether Auto Mode currently manages this cluster.
 - `bot_id` (String) Cluster Bot (bot_): load balancers, volumes and node capacity the cluster makes are made as this Bot. Needs KubernetesClusterAccess, and the caller needs bots.pass on it. It can't change after create: replacing a cluster would lose its workloads, so a change is refused at plan.
 - `certificate_authority` (String) The cluster CA certificate, PEM; null until the cluster is active.
 - `control_plane_metrics` (Boolean) When true, the control plane's apiserver, etcd, scheduler and controller-manager metrics go to the cluster's own project in Obs once a minute, free: an allowlisted set, at most 2,000 series per control-plane member a minute. Default false. Changes in place.
@@ -38,12 +39,12 @@ Read an EZGH Kubernetes cluster by its ID: endpoint_hostname and certificate_aut
 - `oidc_issuer` (String) The cluster's service account token issuer, for other OIDC relying parties.
 - `organization_id` (String) Organization managed by the configured provider.
 - `patch_version` (String) The patch release the control plane runs; EZGH updates it in the weekly maintenance window.
-- `public_access_cidrs` (List of String) IPv4 CIDRs allowed to reach the public endpoint, at most 40. Left out at create, 0.0.0.0/0; removed later, the last value stays. An empty list closes the public endpoint: kubectl then reaches the cluster only from inside the VPC.
+- `public_access_cidrs` (List of String) IPv4 CIDRs allowed to reach the public endpoint. An empty list means private access only.
 - `resource_name` (String) IAM resource name.
 - `service_ipv4_cidr` (String) IPv4 range Services get addresses from. Left out, 10.100.0.0/16. It can't change after create: replacing a cluster would lose its workloads, so a change is refused at plan.
 - `service_ipv6_cidr` (String) IPv6 range Services get addresses from.
 - `status` (String) What the cluster is doing: creating, active, updating, deleting or failed.
 - `subnet_id` (String) Subnet (sbn_) the endpoint's private addresses live in. Its route table must send 0.0.0.0/0 to a Network Gateway. It can't change after create: replacing a cluster would lose its workloads, so a change is refused at plan.
 - `tags` (Map of String) Resource tags.
-- `version` (String) Kubernetes minor version, such as 1.37. Left out, the newest offered. Upgrades in place one minor version at a time; a downgrade is refused at plan. Node groups keep their version until each is upgraded.
+- `version` (String) Kubernetes minor version currently running, including automatic upgrades.
 - `vpc_id` (String) VPC of the subnet.

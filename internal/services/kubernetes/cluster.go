@@ -27,6 +27,7 @@ const clusterTimeout = "45m"
 
 // clusterFields are what the API shows; the data source reads exactly these.
 type clusterFields struct {
+	AutoModeEnabled         types.Bool   `tfsdk:"auto_mode_enabled"`
 	ID                      types.String `tfsdk:"id"`
 	OrganizationID          types.String `tfsdk:"organization_id"`
 	ProjectID               types.String `tfsdk:"project_id"`
@@ -56,12 +57,14 @@ type clusterFields struct {
 	NodeFirewallID          types.String `tfsdk:"node_firewall_id"`
 }
 type clusterModel struct {
+	AutoMode *autoModeModel `tfsdk:"auto_mode"`
 	clusterFields
 	BootstrapCreatorAccess types.Bool   `tfsdk:"bootstrap_creator_access"`
 	OperationID            types.String `tfsdk:"operation_id"`
 	OperationTimeout       types.String `tfsdk:"operation_timeout"`
 }
 type clusterView struct {
+	AutoMode                                                                                                  *bool
 	Slug, ResourceName, Name, Status, Version, VPC, Subnet, Bot, ServiceIpv4Cidr, ServiceIpv6Cidr, OidcIssuer string
 	PatchVersion, EncryptionKey, CertificateAuthority, NodeFirewall                                           *string
 	Endpoint                                                                                                  struct {
@@ -97,19 +100,20 @@ func (*clusterResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		}
 		return a
 	}
-	resp.Schema = schema.Schema{Description: "An EZGH Kubernetes cluster: a Kubernetes control plane EZGH runs, reached at one endpoint, in your VPC. Its nodes come from ezghcloud_kubernetes_node_group. A cluster with node groups can't be destroyed: destroy them first.", Attributes: map[string]schema.Attribute{
+	resp.Schema = schema.Schema{Description: "An EZGH Kubernetes cluster: a Kubernetes control plane EZGH runs, reached at one endpoint, in your VPC. Choose Auto Mode at creation for managed worker pools, or add node groups separately. Release Auto Mode and remove all node groups before destroying a cluster.", Blocks: map[string]schema.Block{"auto_mode": autoModeBlock()}, Attributes: map[string]schema.Attribute{
+		"auto_mode_enabled":      schema.BoolAttribute{Computed: true, Description: "Whether Auto Mode currently manages this cluster."},
 		"id":                     computed("Cluster ID (kcl_).", true),
 		"organization_id":        computed("Organization managed by the configured provider.", true),
 		"project_id":             schema.StringAttribute{Required: true, Description: "Project identifier. Changing it replaces the cluster.", PlanModifiers: replace},
 		"resource_name":          computed("IAM resource name.", true),
 		"name":                   schema.StringAttribute{Required: true, Description: "Cluster name. Changing it replaces the cluster.", PlanModifiers: replace},
-		"version":                schema.StringAttribute{Optional: true, Computed: true, Description: "Kubernetes minor version, such as 1.37. Left out, the newest offered. Upgrades in place one minor version at a time; a downgrade is refused at plan. Node groups keep their version until each is upgraded.", PlanModifiers: keepString},
+		"version":                schema.StringAttribute{Optional: true, Computed: true, Description: "Kubernetes minor version, such as 1.38. For Auto Mode, this is the starting version. Read auto_mode.current_version for the running version. Standard upgrades in place one minor at a time. Downgrades are refused at plan.", PlanModifiers: keepString},
 		"patch_version":          computed("The patch release the control plane runs; EZGH updates it in the weekly maintenance window.", false),
 		"vpc_id":                 computed("VPC of the subnet.", true),
 		"subnet_id":              schema.StringAttribute{Required: true, Description: "Subnet (sbn_) the endpoint's private addresses live in. Its route table must send 0.0.0.0/0 to a Network Gateway. " + fixedAtCreate},
 		"bot_id":                 schema.StringAttribute{Required: true, Description: "Cluster Bot (bot_): load balancers, volumes and node capacity the cluster makes are made as this Bot. Needs KubernetesClusterAccess, and the caller needs bots.pass on it. " + fixedAtCreate},
 		"encryption_key_id":      schema.StringAttribute{Optional: true, Description: "Keys key (kms_) Kubernetes Secrets are encrypted with. Left out, an EZGH-managed key. " + fixedAtCreate},
-		"public_access_cidrs":    schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Description: "IPv4 CIDRs allowed to reach the public endpoint, at most 40. Left out at create, 0.0.0.0/0; removed later, the last value stays. An empty list closes the public endpoint: kubectl then reaches the cluster only from inside the VPC.", PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
+		"public_access_cidrs":    schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Description: "IPv4 CIDRs allowed to reach the public endpoint, at most 40. At creation, omission means private-only for Auto Mode and 0.0.0.0/0 for Standard. Removing a configured list keeps the last value. An empty list closes the public endpoint: kubectl then reaches the cluster only from inside the VPC.", PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
 		"service_ipv4_cidr":      schema.StringAttribute{Optional: true, Computed: true, Description: "IPv4 range Services get addresses from. Left out, 10.100.0.0/16. " + fixedAtCreate, PlanModifiers: keepString},
 		"service_ipv6_cidr":      computed("IPv6 range Services get addresses from.", true),
 		"logging_types":          schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})), Description: "Control-plane log types sent to logging_project_id's Obs: api (kube-apiserver's logs), audit (kube-apiserver's audit log), authenticator (one entry per sign-in: who and whether it succeeded, never the token), controllerManager and scheduler. Billed as that project's log ingest. Changes in place."},
@@ -146,7 +150,13 @@ func minor(v string) int {
 }
 
 func (r *clusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+	if req.State.Raw.IsNull() {
+		return
+	}
+	if req.Plan.Raw.IsNull() {
+		var state clusterModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		checkAutoChange(state.AutoMode, nil, &resp.Diagnostics)
 		return
 	}
 	var plan, state clusterModel
@@ -155,6 +165,7 @@ func (r *clusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	checkAutoChange(state.AutoMode, plan.AutoMode, &resp.Diagnostics)
 	// An unknown value counts as a change: a replaced subnet, Bot or key.
 	for name, pair := range map[string][2]attr.Value{"subnet_id": {plan.SubnetID, state.SubnetID}, "bot_id": {plan.BotID, state.BotID},
 		"encryption_key_id": {plan.EncryptionKeyID, state.EncryptionKeyID}, "service_ipv4_cidr": {plan.ServiceIPv4CIDR, state.ServiceIPv4CIDR},
@@ -167,7 +178,11 @@ func (r *clusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 				fmt.Sprintf("%s is fixed when the cluster is created, and replacing the cluster would lose its workloads. To change it, create a new cluster and move the workloads.", name))
 		}
 	}
-	if known(plan.Version) && !plan.Version.Equal(state.Version) {
+	if state.AutoMode != nil && plan.AutoMode != nil {
+		if !plan.Version.Equal(state.Version) {
+			resp.Diagnostics.AddAttributeError(path.Root("version"), "Auto Mode manages upgrades", "Keep version at its starting value and set auto_mode.defer_minor_until to defer a minor upgrade.")
+		}
+	} else if known(plan.Version) && !plan.Version.Equal(state.Version) {
 		from, to := minor(state.Version.ValueString()), minor(plan.Version.ValueString())
 		if to != from+1 {
 			resp.Diagnostics.AddAttributeError(path.Root("version"), "Upgrade one minor version at a time",
@@ -189,6 +204,15 @@ func (r *clusterResource) Create(ctx context.Context, req resource.CreateRequest
 	defer cancel()
 	body := map[string]any{"name": m.Name.ValueString(), "subnet": m.SubnetID.ValueString(), "bot": m.BotID.ValueString(),
 		"bootstrapCreatorAccess": m.BootstrapCreatorAccess.ValueBool(), "tags": stringMap(ctx, m.Tags, &resp.Diagnostics)}
+	requested := m.AutoMode
+	if requested != nil {
+		validatePolicy(requested, &resp.Diagnostics)
+		if !known(requested.NodeBot) || !known(requested.WorkerLimit) {
+			resp.Diagnostics.AddError("Missing Auto Mode settings", "Set node_bot and a valid worker_limit.")
+		}
+		body["autoMode"] = map[string]any{"nodeBot": requested.NodeBot.ValueString(), "workerLimit": requested.WorkerLimit.ValueInt64()}
+		body["publicAccessCidrs"] = []string{}
+	}
 	if known(m.Version) {
 		body["version"] = m.Version.ValueString()
 	}
@@ -214,6 +238,17 @@ func (r *clusterResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+	// Creation accepts only worker policy. A requested deferral is a separate
+	// conditional update after the initial policy has been read back.
+	if !resp.Diagnostics.HasError() && requested != nil && known(requested.DeferMinorUntil) && m.AutoMode != nil {
+		observed := m.AutoMode
+		if !observed.WorkerLimit.Equal(requested.WorkerLimit) || !observed.NodeBot.Equal(requested.NodeBot) || observed.Generation.ValueInt64() != 1 {
+			resp.Diagnostics.AddError("Auto Mode changed during creation", "Review a new plan before applying the deferral.")
+			return
+		}
+		m.AutoMode = requested
+		r.changePolicy(ctx, &m, observed, &resp.State, &resp.Diagnostics)
+	}
 }
 
 func loggingBody(ctx context.Context, m clusterModel, d *diag.Diagnostics) map[string]any {
@@ -231,9 +266,15 @@ func (r *clusterResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	m.fromAPI(ctx, v, r.client.OrganizationID)
+	r.readAuto(ctx, &m, v, false, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 	if waitMoving(ctx, r.client, v.Status, m.OperationID, m.OperationTimeout, clusterTimeout, &resp.Diagnostics) {
-		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+		waitCtx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &resp.Diagnostics)
+		defer cancel()
+		r.refresh(waitCtx, &m, &resp.State, &resp.Diagnostics)
 	}
 }
 
@@ -246,8 +287,14 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &resp.Diagnostics)
 	defer cancel()
+	checkAutoChange(old.AutoMode, m.AutoMode, &resp.Diagnostics)
+	validatePolicy(m.AutoMode, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	changePolicy := m.AutoMode != nil && (!m.AutoMode.WorkerLimit.Equal(old.AutoMode.WorkerLimit) || !m.AutoMode.DeferMinorUntil.Equal(old.AutoMode.DeferMinorUntil))
 	body := map[string]any{}
-	if known(m.Version) && !m.Version.Equal(old.Version) {
+	if m.AutoMode == nil && known(m.Version) && !m.Version.Equal(old.Version) {
 		body["version"] = m.Version.ValueString()
 	}
 	if known(m.PublicAccessCIDRs) && !m.PublicAccessCIDRs.Equal(old.PublicAccessCIDRs) {
@@ -268,6 +315,10 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if len(body) == 0 && changePolicy {
+		r.changePolicy(ctx, &m, old.AutoMode, &resp.State, &resp.Diagnostics)
+		return
+	}
 	if len(body) == 0 { // only provider settings changed
 		m.OperationID = old.OperationID
 		r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
@@ -280,8 +331,19 @@ func (r *clusterResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	m.OperationID = operationID(out)
-	resp.Diagnostics.Append(setKnown(ctx, &resp.State, &m)...)
+	// Persist only the cluster settings accepted so far. A stale policy must
+	// leave the prior worker limit and ETag available for a fresh plan.
+	accepted := m
+	accepted.AutoMode = old.AutoMode
+	resp.Diagnostics.Append(setKnown(ctx, &resp.State, &accepted)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if !finish(ctx, r.client, out, m.ID.ValueString(), m.OperationID.ValueString(), "Cluster", &resp.Diagnostics) {
+		return
+	}
+	if changePolicy {
+		r.changePolicy(ctx, &m, old.AutoMode, &resp.State, &resp.Diagnostics)
 		return
 	}
 	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
@@ -295,6 +357,10 @@ func (r *clusterResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, clusterTimeout, &resp.Diagnostics)
 	defer cancel()
+	checkAutoChange(m.AutoMode, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if err := remove(ctx, r.client, clusterPath(r.client, m.ProjectID.ValueString(), m.ID.ValueString())); err != nil {
 		if missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); !missing {
 			apiError(&resp.Diagnostics, e)
@@ -313,10 +379,14 @@ func (r *clusterResource) refresh(ctx context.Context, m *clusterModel, state *t
 		return
 	}
 	m.fromAPI(ctx, v, r.client.OrganizationID)
-	d.Append(state.Set(ctx, m)...)
+	r.readAuto(ctx, m, v, true, d)
+	if !d.HasError() {
+		d.Append(state.Set(ctx, m)...)
+	}
 }
 
 func (f *clusterFields) fill(ctx context.Context, v clusterView, org string) {
+	f.AutoModeEnabled = types.BoolValue(v.AutoMode != nil && *v.AutoMode)
 	f.ID, f.OrganizationID, f.ResourceName = types.StringValue(v.Slug), types.StringValue(org), types.StringValue(v.ResourceName)
 	f.Name, f.Version, f.PatchVersion = types.StringValue(v.Name), types.StringValue(v.Version), types.StringPointerValue(v.PatchVersion)
 	f.VPCID, f.SubnetID, f.BotID = types.StringValue(v.VPC), types.StringValue(v.Subnet), types.StringValue(v.Bot)
@@ -334,7 +404,11 @@ func (f *clusterFields) fill(ctx context.Context, v clusterView, org string) {
 
 // fromAPI reads the cluster into the resource; what the API doesn't show keeps its planned value.
 func (m *clusterModel) fromAPI(ctx context.Context, v clusterView, org string) {
+	initial := m.Version
 	m.fill(ctx, v, org)
+	if v.AutoMode != nil && *v.AutoMode && known(initial) {
+		m.Version = initial
+	}
 	if !known(m.OperationID) {
 		m.OperationID = types.StringValue("")
 	}

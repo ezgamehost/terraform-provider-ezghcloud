@@ -255,7 +255,7 @@ func (r *sandboxProfileResource) gone(ctx context.Context, m *sandboxProfileMode
 
 func (r *sandboxProfileResource) refresh(ctx context.Context, m *sandboxProfileModel, state *tfsdk.State, d *diag.Diagnostics, forget bool) bool {
 	var v sandboxProfileView
-	tag, err := readSandbox(ctx, r.client, r.path(m, m.ID.ValueString()), &v)
+	tag, err := readDocument(ctx, r.client, r.path(m, m.ID.ValueString()), &v)
 	if err != nil {
 		if forget && isNotFound(err) {
 			if missing, e := r.gone(ctx, m, err); missing {
@@ -331,7 +331,7 @@ func (r *sandboxProfileResource) patch(ctx context.Context, m *sandboxProfileMod
 	if d.HasError() {
 		return
 	}
-	out, err := changeSandbox(waitCtx, r.client, http.MethodPatch, r.path(m, m.ID.ValueString()), body, etag)
+	out, err := changeDocument(waitCtx, r.client, http.MethodPatch, r.path(m, m.ID.ValueString()), body, etag)
 	if err != nil {
 		apiError(d, err)
 		return
@@ -363,7 +363,7 @@ func (r *sandboxProfileResource) Delete(ctx context.Context, req resource.Delete
 	}
 	p := r.path(&m, m.ID.ValueString())
 	if m.Status.ValueString() != "deleting" {
-		out, err := changeSandbox(ctx, r.client, http.MethodDelete, p, nil, m.ETag.ValueString())
+		out, err := changeDocument(ctx, r.client, http.MethodDelete, p, nil, m.ETag.ValueString())
 		var e *client.Error
 		switch {
 		case err == nil:

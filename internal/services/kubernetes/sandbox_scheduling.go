@@ -100,7 +100,7 @@ func (*sandboxSchedulingResource) ValidateConfig(ctx context.Context, req resour
 
 func readScheduling(ctx context.Context, c *client.Client, project, cluster string) (schedulingView, string, error) {
 	var v schedulingView
-	tag, err := readSandbox(ctx, c, clusterPath(c, project, cluster, "sandbox-scheduling"), &v)
+	tag, err := readDocument(ctx, c, clusterPath(c, project, cluster, "sandbox-scheduling"), &v)
 	if err == nil && (v.Mode != "OptIn" && v.Mode != "Default" || v.Status == "" || v.ImpactAvailable && (v.AffectedWorkloads == nil || v.PreservedStatefulSets == nil)) {
 		err = errors.New("the Kubernetes response has incomplete Sandbox scheduling settings")
 	}
@@ -270,7 +270,7 @@ func (r *sandboxSchedulingResource) apply(ctx context.Context, m *sandboxSchedul
 		d.AddError("Default scheduling unavailable", detail)
 		return
 	}
-	out, err := changeSandbox(waitCtx, r.client, http.MethodPatch, clusterPath(r.client, project, cluster, "sandbox-scheduling"), map[string]any{"mode": mode}, tag)
+	out, err := changeDocument(waitCtx, r.client, http.MethodPatch, clusterPath(r.client, project, cluster, "sandbox-scheduling"), map[string]any{"mode": mode}, tag)
 	if err != nil {
 		apiError(d, err)
 		return
@@ -317,7 +317,7 @@ func (r *sandboxSchedulingResource) Delete(ctx context.Context, req resource.Del
 		d.AddError("Sandbox scheduling changed", "Refresh and review a new plan before restoring OptIn.")
 		return
 	}
-	out, err := changeSandbox(ctx, r.client, http.MethodPatch, clusterPath(r.client, project, cluster, "sandbox-scheduling"), map[string]any{"mode": "OptIn"}, tag)
+	out, err := changeDocument(ctx, r.client, http.MethodPatch, clusterPath(r.client, project, cluster, "sandbox-scheduling"), map[string]any{"mode": "OptIn"}, tag)
 	if err != nil {
 		apiError(d, err)
 		return

@@ -47,6 +47,8 @@ func (*clusterDataSource) Schema(ctx context.Context, _ datasource.SchemaRequest
 			}
 		}
 	}
+	attrs["version"] = schema.StringAttribute{Computed: true, Description: "Kubernetes minor version currently running, including automatic upgrades."}
+	attrs["public_access_cidrs"] = schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IPv4 CIDRs allowed to reach the public endpoint. An empty list means private access only."}
 	attrs["id"] = schema.StringAttribute{Required: true, Description: "Cluster ID (kcl_)."}
 	attrs["project_id"] = schema.StringAttribute{Required: true, Description: "Project identifier."}
 	resp.Schema = schema.Schema{Description: "Read an EZGH Kubernetes cluster by its ID: endpoint_hostname and certificate_authority configure the kubernetes provider.", Attributes: attrs}

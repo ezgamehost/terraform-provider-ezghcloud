@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -407,4 +408,38 @@ func finish(ctx context.Context, c *client.Client, out *client.Response, id, op,
 	}
 	apiError(d, fmt.Errorf("%s, operation %s: %w", id, op, err))
 	return false
+}
+
+var strongDocumentTag = regexp.MustCompile(`^"[!#-~]+"$`)
+
+// Keep the strong ETag from the single-resource GET with the state used for
+// planning. Never silently rebase a saved change on a newer generation.
+func readDocument(ctx context.Context, c *client.Client, p string, view any) (string, error) {
+	out, err := c.Do(ctx, service, http.MethodGet, p, nil)
+	if err != nil {
+		return "", err
+	}
+	tag := out.Header.Get("ETag")
+	if len(out.Header.Values("ETag")) != 1 || !strongDocumentTag.MatchString(tag) {
+		return "", errors.New("the Kubernetes response lacks a single strong ETag. Refresh before changing this resource")
+	}
+	if err := out.Decode(view); err != nil {
+		return "", err
+	}
+	return tag, nil
+}
+
+func changeDocument(ctx context.Context, c *client.Client, method, p string, body any, tag string) (*client.Response, error) {
+	if !strongDocumentTag.MatchString(tag) {
+		return nil, errors.New("missing strong ETag. Refresh and create a new plan before changing this resource")
+	}
+	out, err := c.DoWithHeaders(ctx, service, method, p, body, http.Header{"If-Match": {tag}})
+	var e *client.Error
+	if errors.As(err, &e) && e.StatusCode == http.StatusPreconditionFailed {
+		return nil, fmt.Errorf("the settings changed after the last read. Refresh and review a new plan: %w", err)
+	}
+	if err == nil && (out.StatusCode != http.StatusAccepted || operationID(out).ValueString() == "") {
+		return nil, errors.New("the Kubernetes response lacks the expected operation. Refresh before retrying")
+	}
+	return out, err
 }

@@ -30,6 +30,7 @@ var factories = map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud":
 // fixture is kubernetes-api over memory: clusters, node groups and add-ons answer 202 and their
 // operations succeed at once; access entries and pod identity associations are synchronous.
 type fixture struct {
+	auto    autoFixture
 	mu      sync.Mutex
 	objects map[string]map[string]any // by slug
 	next    int
@@ -78,6 +79,11 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 	rest := parts[6:]
 	if len(rest) >= 2 {
 		cluster, collection, rest = rest[0], rest[1], rest[2:]
+		if f.objects[cluster] != nil && collection == "auto-mode" && len(rest) == 0 && f.auto.created {
+			f.calls = append(f.calls, r.Method+" "+collection)
+			f.auto.serve(w, r, body, send, accepted, cluster)
+			return
+		}
 		if f.objects[cluster] == nil || prefixes[collection] == "" {
 			fail(404, "not_found")
 			return
@@ -116,6 +122,14 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		switch collection {
 		case "clusters":
+			if input, ok := body["autoMode"].(map[string]any); ok {
+				if len(input) != 2 || input["nodeBot"] != "bot_nodes0000001" || input["workerLimit"] != float64(5) || body["publicAccessCidrs"] == nil {
+					fail(400, "invalid_auto_create")
+					return
+				}
+				obj["autoMode"] = true
+				f.auto = autoFixture{workerLimit: 5, generation: 1, created: true}
+			}
 			obj["version"], obj["patchVersion"], obj["vpc"], obj["serviceIpv4Cidr"], obj["serviceIpv6Cidr"] = "1.36", "1.36.4", "vpc_123456789abc", "10.100.0.0/16", "fd10:100::/108"
 			obj["endpoint"] = map[string]any{"hostname": slug + ".k8s.us-west-1.ezghcompute.com", "privateHostname": slug + ".private.k8s.us-west-1.ezghcompute.com",
 				"publicIpv4": "203.0.113.7", "privateAddresses": []any{}, "publicAccessCidrs": []any{"0.0.0.0/0"}}

@@ -1,15 +1,9 @@
 package kubernetes
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
-	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -18,8 +12,6 @@ import (
 )
 
 const sandboxTimeout = "30m"
-
-var sandboxStrongTag = regexp.MustCompile(`^"[!#-~]+"$`)
 
 func sandboxAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
@@ -47,36 +39,4 @@ func sandboxValidateTimeout(d *diag.Diagnostics, timeout types.String) {
 			d.AddAttributeError(path.Root("operation_timeout"), "Invalid operation timeout", "Use a positive duration, for example 30m.")
 		}
 	}
-}
-
-// Keep the strong ETag from the single-resource GET with the state used for
-// planning. Never silently rebase a saved change on a newer generation.
-func readSandbox(ctx context.Context, c *client.Client, p string, view any) (string, error) {
-	out, err := c.Do(ctx, service, http.MethodGet, p, nil)
-	if err != nil {
-		return "", err
-	}
-	tag := out.Header.Get("ETag")
-	if len(out.Header.Values("ETag")) != 1 || !sandboxStrongTag.MatchString(tag) {
-		return "", errors.New("the Kubernetes response lacks a single strong ETag. Refresh before changing this resource")
-	}
-	if err := out.Decode(view); err != nil {
-		return "", err
-	}
-	return tag, nil
-}
-
-func changeSandbox(ctx context.Context, c *client.Client, method, p string, body any, tag string) (*client.Response, error) {
-	if !sandboxStrongTag.MatchString(tag) {
-		return nil, errors.New("missing strong ETag. Refresh and create a new plan before changing this resource")
-	}
-	out, err := c.DoWithHeaders(ctx, service, method, p, body, http.Header{"If-Match": {tag}})
-	var e *client.Error
-	if errors.As(err, &e) && e.StatusCode == http.StatusPreconditionFailed {
-		return nil, fmt.Errorf("the settings changed after the last read. Refresh and review a new plan: %w", err)
-	}
-	if err == nil && (out.StatusCode != http.StatusAccepted || operationID(out).ValueString() == "") {
-		return nil, errors.New("the Kubernetes response lacks the expected operation. Refresh before retrying")
-	}
-	return out, err
 }
