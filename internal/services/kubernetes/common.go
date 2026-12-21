@@ -1,5 +1,5 @@
-// Package kubernetes implements EZGH Kubernetes resources: clusters, node groups, add-ons, access
-// entries and pod identity associations.
+// Package kubernetes implements EZGH Kubernetes resources: clusters, node groups, Sandbox
+// profiles and scheduling, add-ons, access entries and pod identity associations.
 package kubernetes
 
 import (
@@ -35,6 +35,7 @@ func Resources() []func() resource.Resource {
 		func() resource.Resource { return &clusterResource{} }, func() resource.Resource { return &nodeGroupResource{} },
 		func() resource.Resource { return &addonResource{} }, func() resource.Resource { return &accessEntryResource{} },
 		func() resource.Resource { return &associationResource{} },
+		func() resource.Resource { return &sandboxProfileResource{} }, func() resource.Resource { return &sandboxSchedulingResource{} },
 	}
 }
 func DataSources() []func() datasource.DataSource {
@@ -116,6 +117,10 @@ func remove(ctx context.Context, c *client.Client, p string) error {
 			return err
 		}
 	}
+	return waitRemoved(ctx, c, p)
+}
+
+func waitRemoved(ctx context.Context, c *client.Client, p string) error {
 	for {
 		out, err := c.Do(ctx, service, "GET", p, nil)
 		if isNotFound(err) {

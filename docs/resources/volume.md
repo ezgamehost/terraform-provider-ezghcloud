@@ -32,10 +32,23 @@ An independently managed empty block volume. Size is an exact decimal byte count
 
 ### Read-Only
 
+- `attached_instance_id` (String) Attached Compute instance (ins_), or null when there is no instance attachment.
 - `id` (String) Canonical prefixed resource identifier.
 - `operation_id` (String) Most recent operation initiated by this resource; unavailable on import.
 - `organization_id` (String) Organization managed by the configured provider.
+- `sandbox_attachment` (Object) Read-only Kubernetes Sandbox attachment. The volume stays in use while attaching, attached or detaching. Wait for Kubernetes to release it before resizing or deleting it. (see [below for nested schema](#nestedatt--sandbox_attachment))
 - `status` (String)
+
+<a id="nestedatt--sandbox_attachment"></a>
+### Nested Schema for `sandbox_attachment`
+
+Read-Only:
+
+- `attached_at` (String)
+- `id` (String)
+- `sandbox_id` (String)
+- `sandbox_resource_name` (String)
+- `state` (String)
 
 ## Import
 

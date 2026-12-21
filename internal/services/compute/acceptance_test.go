@@ -195,3 +195,41 @@ func TestAccInstanceDataSourceNullableFields(t *testing.T) {
  `, server.URL)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(provider.New("test")())}, Steps: []resource.TestStep{{Config: config, Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr("data.ezghcloud_instance.store", "id", "ins_123456789abc"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "root_volume_id"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "bot_id"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "image_id"))}}})
 }
+func TestAccVolumeSandboxAttachment(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/volumes/vol_123456789abc") {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"slug": "vol_123456789abc", "name": "claim", "volumeType": "gp1", "sizeBytes": "21474836480", "status": "in-use",
+			"tags": map[string]string{}, "iops": 1000, "throughputMBps": 100, "deletionProtection": false, "attachment": nil,
+			"sandboxAttachment": map[string]any{"id": "0199f100-0000-7000-8000-000000000e07", "sandbox": "sbx_123456789abc",
+				"sandboxResourceName": "ezgh:us-west-1:org_test:prj_test:sbx_123456789abc", "state": "detaching", "attachedAt": "2026-12-21T01:02:03.000Z"},
+		})
+	}))
+	defer server.Close()
+	cfg := fmt.Sprintf(`
+provider "ezghcloud" {
+ api_token = "fixture"
+ organization_id = "org_test"
+ endpoints = { blockstore = %q }
+}
+data "ezghcloud_volume" "claim" {
+ project_id = "prj_test"
+ id = "vol_123456789abc"
+}
+`, server.URL)
+	const name = "data.ezghcloud_volume.claim"
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(provider.New("test")())},
+		Steps: []resource.TestStep{{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(name, "status", "in-use"),
+			resource.TestCheckNoResourceAttr(name, "attached_instance_id"),
+			resource.TestCheckResourceAttr(name, "sandbox_attachment.id", "0199f100-0000-7000-8000-000000000e07"),
+			resource.TestCheckResourceAttr(name, "sandbox_attachment.sandbox_id", "sbx_123456789abc"),
+			resource.TestCheckResourceAttr(name, "sandbox_attachment.state", "detaching"),
+			resource.TestCheckResourceAttr(name, "sandbox_attachment.attached_at", "2026-12-21T01:02:03.000Z"),
+		)}}})
+}

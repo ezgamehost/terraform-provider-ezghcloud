@@ -36,6 +36,27 @@ lookup data sources where supported.
 
 See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-design.md).
 
+## Kubernetes Sandbox profiles
+
+This checkout adds [Sandbox profiles](docs/resources/kubernetes_sandbox_profile.md) and
+[cluster scheduling](docs/resources/kubernetes_sandbox_scheduling.md). Use a build containing
+these resources and an eligible cluster. The release constraint above predates these changes.
+
+Create a paused profile first. Grant the cluster Bot `kubernetes.sandboxProfiles.launch` on
+the new profile's `resource_name` and `network.subnets.get` on its subnet. Keep
+`firewall.firewalls.attach` on the node firewall. Restrict the image pull Bot to repositories
+workload authors may use. Apply `admission_enabled = true` to admit
+new starts. A Namespace profile takes precedence over a Cluster profile even when paused or
+full. Set `completed_pod_retention_seconds` explicitly. Retained Pods hold slots and incur
+charges. Use zero to skip retention.
+
+In OptIn mode, Pods request `schedulerName: ezgh-sandbox`. To switch to Default, enable a
+Cluster profile, review the workload impact in a fresh plan and manage scheduling once per
+cluster. Make scheduling depend on that profile so destruction restores OptIn first. Drain
+the profile before removing or replacing it. Existing Pods keep their placement. Volumes
+expose a read-only `sandbox_attachment` while owned by a Sandbox, including during detach.
+Retained volumes continue to incur charges.
+
 ## Development
 
 Requires Go 1.27.1 or newer. The provider uses HashiCorp's Terraform Plugin Framework

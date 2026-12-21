@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -44,7 +45,7 @@ func TestVolumeTimeoutRetainsIdentity(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"op1","status":"failed","error":{"code":"failure","message":"failed"}}`))
 	})
 	r := &volumeResource{client: c}
-	m := volumeModel{ID: types.StringUnknown(), OrganizationID: types.StringUnknown(), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Unknown(), ThroughputMBps: types.Int64Unknown(), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringUnknown(), OperationID: types.StringUnknown(), OperationTimeout: types.StringValue("1s")}
+	m := volumeModel{SandboxAttachment: types.ObjectNull(sandboxAttachmentTypes), ID: types.StringUnknown(), OrganizationID: types.StringUnknown(), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Unknown(), ThroughputMBps: types.Int64Unknown(), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringUnknown(), OperationID: types.StringUnknown(), OperationTimeout: types.StringValue("1s")}
 	plan := resourcePlan(t, r, &m)
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: plan.Schema}}
 	r.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
@@ -165,7 +166,7 @@ func TestRefreshResumesPendingVolumeOperation(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "uuid", "slug": "vol_123456789abc", "name": "disk", "volumeType": "gp1", "sizeBytes": "1073741824", "iops": 1000, "throughputMBps": 100, "deletionProtection": false, "tags": map[string]string{}, "status": status})
 	})
 	r := &volumeResource{client: c}
-	m := volumeModel{ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Value(1000), ThroughputMBps: types.Int64Value(100), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringValue("creating"), OperationID: types.StringValue("op1"), OperationTimeout: types.StringValue("1s")}
+	m := volumeModel{SandboxAttachment: types.ObjectNull(sandboxAttachmentTypes), ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Value(1000), ThroughputMBps: types.Int64Value(100), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringValue("creating"), OperationID: types.StringValue("op1"), OperationTimeout: types.StringValue("1s")}
 	p := resourcePlan(t, r, &m)
 	state := tfsdk.State{Schema: p.Schema, Raw: p.Raw}
 	resp := resource.ReadResponse{State: state}
@@ -192,7 +193,7 @@ func TestRefreshAfterOutOfBandDeleteWarns(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "uuid", "slug": "vol_123456789abc", "name": "disk", "volumeType": "gp1", "sizeBytes": "1073741824", "iops": 1000, "throughputMBps": 100, "deletionProtection": false, "tags": map[string]string{}, "status": "deleting"})
 	})
 	r := &volumeResource{client: c}
-	m := volumeModel{ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Value(1000), ThroughputMBps: types.Int64Value(100), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringValue("creating"), OperationID: types.StringValue("op1"), OperationTimeout: types.StringValue("1s")}
+	m := volumeModel{SandboxAttachment: types.ObjectNull(sandboxAttachmentTypes), ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Name: types.StringValue("disk"), VolumeType: types.StringValue("gp1"), SizeBytes: types.StringValue("1073741824"), IOPS: types.Int64Value(1000), ThroughputMBps: types.Int64Value(100), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), Status: types.StringValue("creating"), OperationID: types.StringValue("op1"), OperationTimeout: types.StringValue("1s")}
 	p := resourcePlan(t, r, &m)
 	state := tfsdk.State{Schema: p.Schema, Raw: p.Raw}
 	resp := resource.ReadResponse{State: state}
@@ -250,7 +251,7 @@ func TestVolumeDeleteWaitsOutDeleting(t *testing.T) {
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	r := &volumeResource{client: testClient(t, deleteWaitsOutServer("deleting", &deletes, &gets))}
-	m := volumeModel{ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), OperationTimeout: types.StringValue("5s")}
+	m := volumeModel{SandboxAttachment: types.ObjectNull(sandboxAttachmentTypes), ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), OperationTimeout: types.StringValue("5s")}
 	state := tfsdk.State{Schema: resourcePlan(t, r, &m).Schema, Raw: resourcePlan(t, r, &m).Raw}
 	resp := resource.DeleteResponse{}
 	r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
@@ -264,7 +265,7 @@ func TestVolumeDeleteBusyOtherStatusKeeps409(t *testing.T) {
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	r := &volumeResource{client: testClient(t, deleteWaitsOutServer("available", &deletes, &gets))}
-	m := volumeModel{ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), OperationTimeout: types.StringValue("5s")}
+	m := volumeModel{SandboxAttachment: types.ObjectNull(sandboxAttachmentTypes), ID: types.StringValue("vol_123456789abc"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), Tags: mapValue(ctx, nil), DeletionProtection: types.BoolValue(false), OperationTimeout: types.StringValue("5s")}
 	state := tfsdk.State{Schema: resourcePlan(t, r, &m).Schema, Raw: resourcePlan(t, r, &m).Raw}
 	resp := resource.DeleteResponse{}
 	r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
@@ -287,6 +288,44 @@ func TestReadInstanceRecoveryStatuses(t *testing.T) {
 		}
 		if transitionalInstance(v.Status) != transitional {
 			t.Errorf("%s: transitional %v", v.Status, !transitional)
+		}
+	}
+}
+func TestVolumeOwnershipIsReadOnly(t *testing.T) {
+	ctx := context.Background()
+	var owner volumeView
+	if err := json.Unmarshal([]byte(`{"slug":"vol_123456789abc","name":"claim","status":"in-use","sizeBytes":"1073741824","attachment":null,"sandboxAttachment":{"id":"0199f100-0000-7000-8000-000000000e07","sandbox":"sbx_123456789abc","sandboxResourceName":"ezgh:us-west-1:org_test:prj_test:sbx_123456789abc","state":"detaching","attachedAt":"2026-12-21T01:02:03.000Z"}}`), &owner); err != nil {
+		t.Fatal(err)
+	}
+	m := volumeModel{ProjectID: types.StringValue("prj_test")}
+	m.fromAPI(ctx, owner, "org_test")
+	if !m.AttachedInstanceID.IsNull() || m.SandboxAttachment.IsNull() {
+		t.Fatalf("unexpected owners %#v", m)
+	}
+	r := &volumeResource{client: testClient(t, func(w http.ResponseWriter, request *http.Request) {
+		t.Errorf("unexpected %s %s", request.Method, request.URL.Path)
+		w.WriteHeader(400)
+	})}
+	previous := resourcePlan(t, r, &m)
+	state := tfsdk.State{Schema: previous.Schema, Raw: previous.Raw}
+	m.SizeBytes = types.StringValue("2147483648")
+	updated := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{State: state, Plan: resourcePlan(t, r, &m)}, &updated)
+	deleted := resource.DeleteResponse{}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, &deleted)
+	for _, d := range []diag.Diagnostics{updated.Diagnostics, deleted.Diagnostics} {
+		if !d.HasError() || !strings.Contains(d.Errors()[0].Detail(), "sbx_123456789abc") || !strings.Contains(d.Errors()[0].Detail(), "detaching") {
+			t.Fatalf("missing ownership diagnostic %v", d)
+		}
+	}
+	for _, body := range []string{`{"attachment":{"instance":"ins_123456789abc"}}`, `{"attachment":{"instance":"ins_123456789abc"},"sandboxAttachment":null}`} {
+		var instance volumeView
+		if err := json.Unmarshal([]byte(body), &instance); err != nil {
+			t.Fatal(err)
+		}
+		m.fromAPI(ctx, instance, "org_test")
+		if m.AttachedInstanceID.ValueString() != "ins_123456789abc" || !m.SandboxAttachment.IsNull() {
+			t.Fatalf("old or null Sandbox attachment: %#v", m)
 		}
 	}
 }

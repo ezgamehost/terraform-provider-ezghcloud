@@ -383,7 +383,7 @@ func TestKubernetesIsServed(t *testing.T) {
 		d().Metadata(ctx, datasource.MetadataRequest{ProviderTypeName: "ezghcloud"}, &resp)
 		dataSources = append(dataSources, resp.TypeName)
 	}
-	for _, want := range []string{"ezghcloud_kubernetes_cluster", "ezghcloud_kubernetes_node_group", "ezghcloud_kubernetes_addon", "ezghcloud_kubernetes_access_entry", "ezghcloud_kubernetes_pod_identity_association"} {
+	for _, want := range []string{"ezghcloud_kubernetes_cluster", "ezghcloud_kubernetes_node_group", "ezghcloud_kubernetes_addon", "ezghcloud_kubernetes_access_entry", "ezghcloud_kubernetes_pod_identity_association", "ezghcloud_kubernetes_sandbox_profile", "ezghcloud_kubernetes_sandbox_scheduling"} {
 		if !slices.Contains(resources, want) {
 			t.Fatalf("resource %s not served: %v", want, resources)
 		}

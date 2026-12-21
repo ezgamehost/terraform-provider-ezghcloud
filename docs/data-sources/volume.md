@@ -22,12 +22,25 @@ Read an existing EZGH Cloud volume.
 
 ### Read-Only
 
+- `attached_instance_id` (String) Attached Compute instance (ins_), or null when there is no instance attachment.
 - `deletion_protection` (Boolean)
 - `iops` (Number)
 - `name` (String)
 - `organization_id` (String)
+- `sandbox_attachment` (Object) Read-only Kubernetes Sandbox attachment. The volume stays in use while attaching, attached or detaching. Wait for Kubernetes to release it before resizing or deleting it. (see [below for nested schema](#nestedatt--sandbox_attachment))
 - `size_bytes` (String)
 - `status` (String)
 - `tags` (Map of String)
 - `throughput_mbps` (Number)
 - `volume_type` (String)
+
+<a id="nestedatt--sandbox_attachment"></a>
+### Nested Schema for `sandbox_attachment`
+
+Read-Only:
+
+- `attached_at` (String)
+- `id` (String)
+- `sandbox_id` (String)
+- `sandbox_resource_name` (String)
+- `state` (String)

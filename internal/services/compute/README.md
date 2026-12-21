@@ -14,6 +14,7 @@ until the resource read canonicalizes the identity.
 | Volume `size_bytes` | Exact decimal string, grow in place, shrinking refused |
 | Volume `iops`, `throughput_mbps` | Modify operation in place |
 | Volume `deletion_protection` | Update in place; explicit refusal on destroy while enabled |
+| Volume `sandbox_attachment` | Read-only on the resource and data source, separate from `attached_instance_id`. While a Kubernetes Sandbox holds it, wait for release before modifying size, IOPS or throughput, or destroying the volume. Metadata edits remain available. |
 | Instance `bot_id` | Update in place |
 | Instance type, image, SSH keys, user data, root settings, interfaces, launch volume IDs | Replacement |
 | Instance status, assigned interfaces, root volume ID and resolved image ID | Computed |

@@ -48,6 +48,8 @@ func (r *lookupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 		attrs["iops"] = schema.Int64Attribute{Computed: true}
 		attrs["throughput_mbps"] = schema.Int64Attribute{Computed: true}
 		attrs["deletion_protection"] = schema.BoolAttribute{Computed: true}
+		attrs["attached_instance_id"] = schema.StringAttribute{Computed: true, Description: "Attached Compute instance (ins_), or null when there is no instance attachment."}
+		attrs["sandbox_attachment"] = schema.ObjectAttribute{Computed: true, AttributeTypes: sandboxAttachmentTypes, Description: sandboxAttachmentDescription}
 		attrs["tags"] = schema.MapAttribute{Computed: true, ElementType: types.StringType}
 	case "instance":
 		for _, k := range []string{"instance_type", "status", "image_id", "root_volume_id", "bot_id"} {
@@ -123,6 +125,7 @@ func (r *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	}
 	set("organization_id", r.client.OrganizationID)
 	var obj map[string]any
+	var ownership volumeOwnership
 	service, collection := lookupEndpoint(r.kind)
 	if r.kind == "volume_type" {
 		out, err := r.client.Do(ctx, service, "GET", client.OrgPath(r.client.OrganizationID, collection), nil)
@@ -165,6 +168,12 @@ func (r *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 			apiError(&resp.Diagnostics, err)
 			return
 		}
+		if r.kind == "volume" {
+			if err = out.Decode(&ownership); err != nil {
+				apiError(&resp.Diagnostics, err)
+				return
+			}
+		}
 	}
 	if r.kind == "instance_type" || r.kind == "volume_type" {
 		set("id", name)
@@ -183,6 +192,9 @@ func (r *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		set("fingerprint", obj["fingerprint"])
 		set("tags", mapValue(ctx, toStringMap(obj["tags"])))
 	case "volume":
+		instance, sandbox := ownership.owners()
+		set("attached_instance_id", instance)
+		set("sandbox_attachment", sandbox)
 		for k, wire := range map[string]string{"volume_type": "volumeType", "size_bytes": "sizeBytes", "status": "status", "iops": "iops", "throughput_mbps": "throughputMBps", "deletion_protection": "deletionProtection"} {
 			set(k, obj[wire])
 		}

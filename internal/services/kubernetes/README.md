@@ -26,11 +26,29 @@ identity associations are synchronous. A destroy that meets a delete in progress
 | Add-on a new cluster installs (`vpc-cni`, `kube-proxy`, `coredns`, `pod-identity-agent`, `blockstore-csi`, from kubernetes-stack `addons/*/meta.json`) | Create takes it over (`409 addon_exists` → `PATCH`). Destroy of one that can't be removed (`409 addon_not_removable`) leaves it installed, as last configured, with a warning |
 | Access entry `principal_type`, `principal_id` | Two attributes, not the plan's single `principal`: the API takes `{type, id}`, with a user's own ID, a Bot's `bot_` ID, an SSO user's `usr_` ID or a group's `grp_` ID (kubernetes-api refuses a Bot's or SSO user's UUID from kubernetes-stack `fbf685f`). Nothing is validated here; the API refuses a wrong one. Both replace |
 | Access entry `access_policy` | Blocks of `policy` and `namespaces`; left out (or `[]`), the whole cluster (the API's `null`). `clusterAdmin` with namespaces is refused at validate, as the API refuses it |
+| Sandbox profile `scope`, `namespace`, `match_labels`, `name`, `cluster_id`, `subnet_id`, `image_pull_bot_id` | Replace after draining. A Namespace profile binds the current namespace UID. Recreating the namespace requires a new profile. |
+| Sandbox profile `admission_enabled`, `max_pods`, `completed_pod_retention_seconds`, `tags` | One conditional `PATCH` in place. Creation starts paused. Setting admission true at create requests a second operation after the paused profile exists. |
+| Sandbox scheduling `mode` | One singleton per cluster. `OptIn` or `Default`. Adopts existing settings on create, restores `OptIn` on destroy and leaves the cluster and profiles intact. |
 | Provider `endpoints.kubernetes` | An override like any other service's |
 | Pod identity association `namespace`, `service_account`, `cluster_id` | Replace; `bot_id` and `tags` change in place |
 | Data source `ezghcloud_kubernetes_cluster` | By `id` and `project_id`: `endpoint_hostname` and `certificate_authority` for the kubernetes provider. No token data source: it would put a bearer in state; `examples/kubernetes/main.tf` uses the `ezgh kubernetes token` exec plugin |
 
-Imports: `organization_id/project_id/kcl_…` for a cluster, `organization_id/project_id/kcl_…/<id>` for the
-rest.
+Import a cluster or Sandbox scheduling with `organization_id/project_id/kcl_…`. For a Sandbox
+profile use `organization_id/project_id/kcl_…/ksp_…`. Other subresources use
+`organization_id/project_id/kcl_…/<id>`.
+
+The Sandbox resources follow the profile and scheduling handlers and OpenAPI overlay in
+`kubernetes-stack` at `d1e9c53`. Both wait up to 30m per operation by default. Use a paused
+first apply if the cluster Bot grant needs the profile ID. The cluster Bot needs
+`kubernetes.sandboxProfiles.launch`, `network.subnets.get` and `firewall.firewalls.attach`
+on the profile, subnet and node firewall respectively. For create, activation, increases or entering
+Default, the caller also needs `sandboxes.sandboxes.create`, `bots.pass` and `network.subnets.get`.
+Review the cluster's affected workloads and preserved StatefulSets before a mode change or a
+pause in Default. Missing impact prevents entering Default. The read needs
+`kubernetes.clusters.get`. Use `depends_on` from scheduling to its Cluster profile to restore
+OptIn before removal. Each profile change advances the cluster scheduling ETag, so replan a
+mode change after changing profiles. A stale plan never retries with an unconditional write.
+On a failed operation, refresh the settings to capture the rollback generation and any pause
+before retrying. For individual Pod delays, check the `SandboxPending` condition and Events.
 
 `TestLiveKubernetesLifecycle` runs only with `TF_ACC=1` and `EZGH_PROFILE=dev`; it hasn't run yet.
