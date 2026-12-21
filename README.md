@@ -10,7 +10,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.22.0"
+      version = "~> 0.23.0"
     }
   }
 }
@@ -38,9 +38,10 @@ See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-d
 
 ## Kubernetes Sandbox profiles
 
-This checkout adds [Sandbox profiles](docs/resources/kubernetes_sandbox_profile.md) and
-[cluster scheduling](docs/resources/kubernetes_sandbox_scheduling.md). Use a build containing
-these resources and an eligible cluster. The release constraint above predates these changes.
+Starting with v0.23.0, use [Sandbox profiles](docs/resources/kubernetes_sandbox_profile.md)
+and [cluster scheduling](docs/resources/kubernetes_sandbox_scheduling.md) on eligible
+Kubernetes 1.38 clusters. A Cluster profile covers current and future application namespaces.
+Keep at least one node group for system workloads.
 
 Create a paused profile first. Grant the cluster Bot `kubernetes.sandboxProfiles.launch` on
 the new profile's `resource_name` and `network.subnets.get` on its subnet. Keep
@@ -53,9 +54,11 @@ charges. Use zero to skip retention.
 In OptIn mode, Pods request `schedulerName: ezgh-sandbox`. To switch to Default, enable a
 Cluster profile, review the workload impact in a fresh plan and manage scheduling once per
 cluster. Make scheduling depend on that profile so destruction restores OptIn first. Drain
-the profile before removing or replacing it. Existing Pods keep their placement. Volumes
-expose a read-only `sandbox_attachment` while owned by a Sandbox, including during detach.
-Retained volumes continue to incur charges.
+the profile before removing or replacing it. Existing Pods keep their placement.
+
+StatefulSets keep their placement across scheduling mode changes and scale-down to zero.
+Sandbox Pods have temporary storage. Use node groups for DaemonSets and workloads that
+require persistent volumes.
 
 ## Development
 
