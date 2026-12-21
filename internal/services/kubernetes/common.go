@@ -121,11 +121,17 @@ func remove(ctx context.Context, c *client.Client, p string) error {
 }
 
 func waitRemoved(ctx context.Context, c *client.Client, p string) error {
+	err := waitForMissing(ctx, c, p)
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// Return the actual lookup failure so callers can verify a 404's scope.
+func waitForMissing(ctx context.Context, c *client.Client, p string) error {
 	for {
 		out, err := c.Do(ctx, service, "GET", p, nil)
-		if isNotFound(err) {
-			return nil
-		}
 		if err != nil {
 			return err
 		}

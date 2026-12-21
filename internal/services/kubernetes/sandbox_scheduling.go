@@ -190,15 +190,18 @@ func (r *sandboxSchedulingResource) Read(ctx context.Context, req resource.ReadR
 // The scheduling endpoint is a singleton. A 404 from an older service
 // alone cannot establish that the cluster has gone away.
 func (r *sandboxSchedulingResource) gone(ctx context.Context, m *sandboxSchedulingModel, err error) (bool, error) {
+	return missingSandboxCluster(ctx, r.client, m.ProjectID.ValueString(), m.ClusterID.ValueString(), err)
+}
+
+func missingSandboxCluster(ctx context.Context, c *client.Client, project, cluster string, err error) (bool, error) {
 	if !isNotFound(err) {
 		return false, err
 	}
-	project := m.ProjectID.ValueString()
-	_, parentErr := r.client.Do(ctx, service, http.MethodGet, clusterPath(r.client, project, m.ClusterID.ValueString()), nil)
+	_, parentErr := c.Do(ctx, service, http.MethodGet, clusterPath(c, project, cluster), nil)
 	if parentErr == nil {
 		return false, err
 	}
-	return confirmedMissing(ctx, r.client, project, parentErr)
+	return confirmedMissing(ctx, c, project, parentErr)
 }
 
 func (r *sandboxSchedulingResource) refresh(ctx context.Context, m *sandboxSchedulingModel, state *tfsdk.State, d *diag.Diagnostics, forget bool) bool {

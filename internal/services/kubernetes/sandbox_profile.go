@@ -78,7 +78,7 @@ func (*sandboxProfileResource) Schema(_ context.Context, _ resource.SchemaReques
 	attrs["image_pull_bot_id"] = schema.StringAttribute{Required: true, Description: "Registry image pull Bot (bot_). Limit access to repositories safe for anyone creating workloads in scope. Changing it replaces the profile.", PlanModifiers: replace}
 	attrs["max_pods"] = schema.Int64Attribute{Required: true, Description: "Maximum concurrent claims, 1–300. The cluster also counts managed node group maxima toward its limit."}
 	attrs["completed_pod_retention_seconds"] = schema.Int64Attribute{Required: true, Description: "Retain completed Pods for 0–3600 seconds. Retention holds a slot and incurs Sandbox charges. Use zero to skip retention. Changes apply to new Pods."}
-	attrs["admission_enabled"] = schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Defaults to false. The API always creates a paused profile. Setting true requests a separate activation after creation. The cluster Bot needs kubernetes.sandboxProfiles.launch on the profile, network.subnets.get on the subnet and firewall.firewalls.attach on the node firewall."}
+	attrs["admission_enabled"] = schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Defaults to false. Create or replace the profile with admission disabled. Enable it in a later apply after granting the cluster Bot kubernetes.sandboxProfiles.launch on the new profile, network.subnets.get on the subnet and firewall.firewalls.attach on the node firewall."}
 	attrs["tags"] = schema.MapAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: empty, Description: "Resource tags."}
 	attrs["active_pods"] = schema.Int64Attribute{Computed: true, Description: "Claims occupying slots, including Pods starting, retaining logs or waiting for a safe stop. For a Pod waiting on a previous volume attachment, check its SandboxPending condition and Events in Kubernetes."}
 	resp.Schema = schema.Schema{Description: "Run each selected Pod in a managed Sandbox. A matching namespace override still takes precedence when full or paused. Pausing queues new starts and leaves running Pods alone. Drain before replacement or deletion. Retained volumes are billed separately.", Attributes: attrs}
@@ -152,6 +152,12 @@ func (*sandboxProfileResource) ValidateConfig(ctx context.Context, req resource.
 	}
 }
 
+func requirePausedProfile(d *diag.Diagnostics, plan sandboxProfileModel) {
+	if plan.AdmissionEnabled.ValueBool() {
+		d.AddError("Create a paused Sandbox profile", "Set admission_enabled = false for creation or replacement. Apply, grant the cluster Bot kubernetes.sandboxProfiles.launch on the new resource_name, then enable admission in a separate apply.")
+	}
+}
+
 func (r *sandboxProfileResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	var old, plan sandboxProfileModel
 	d := &resp.Diagnostics
@@ -164,14 +170,17 @@ func (r *sandboxProfileResource) ModifyPlan(ctx context.Context, req resource.Mo
 	if d.HasError() {
 		return
 	}
-	if req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+	if !req.Plan.Raw.IsNull() && (req.State.Raw.IsNull() || len(resp.RequiresReplace) > 0) {
+		requirePausedProfile(d, plan)
+	}
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
 		if old.ActivePods.ValueInt64() > 0 {
 			d.AddWarning("Drain the Sandbox profile before removal", fmt.Sprintf("%d claims still hold slots. Pause new starts and wait for Pods, storage and pending handoffs to finish. Retained volumes continue to incur charges.", old.ActivePods.ValueInt64()))
 		}
 		return
 	}
 	if plan.AdmissionEnabled.ValueBool() && !old.AdmissionEnabled.ValueBool() {
-		d.AddWarning("Enabling Sandbox admission", "Anyone who can create workloads in scope can spend this budget and use images accessible to the image pull Bot. Check the cluster Bot's kubernetes.sandboxProfiles.launch, network.subnets.get and firewall.firewalls.attach grants. If the grant needs the new ID, apply once with admission_enabled = false.")
+		d.AddWarning("Enabling Sandbox admission", "Anyone who can create workloads in scope can spend this budget and use images accessible to the image pull Bot. Check the cluster Bot's kubernetes.sandboxProfiles.launch, network.subnets.get and firewall.firewalls.attach grants.")
 	}
 	if known(plan.MaxPods) && plan.MaxPods.ValueInt64() < old.ActivePods.ValueInt64() {
 		d.AddWarning("Drain the Sandbox profile before reducing its limit", fmt.Sprintf("%d slots are occupied. Wait for Pods, retention and storage handoffs to finish before lowering max_pods to %d.", old.ActivePods.ValueInt64(), plan.MaxPods.ValueInt64()))
@@ -196,6 +205,8 @@ func (r *sandboxProfileResource) Create(ctx context.Context, req resource.Create
 	var m sandboxProfileModel
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, &m)...)
+	// An unknown value at plan time may resolve to true during apply.
+	requirePausedProfile(d, m)
 	if d.HasError() || !validateOrg(m.OrganizationID, r.client, d) {
 		return
 	}
@@ -209,24 +220,14 @@ func (r *sandboxProfileResource) Create(ctx context.Context, req resource.Create
 	if d.HasError() {
 		return
 	}
-	enable := m.AdmissionEnabled.ValueBool()
 	m.Status, m.OrganizationID = types.StringValue("creating"), types.StringValue(r.client.OrganizationID)
 	if !startAsync(createCtx, r.client, r.path(&m), body, &m.ID, &m.OperationID, &resp.State, &m, "Sandbox profile", d) {
 		if d.HasError() && strings.HasPrefix(m.ID.ValueString(), "ksp_") {
 			r.refresh(ctx, &m, &resp.State, d, false)
-		} else if !d.HasError() && enable {
-			d.AddWarning("Sandbox activation pending", "The profile is still being created. Admission has not been requested. Refresh and apply again after creation finishes to enable admission.")
 		}
 		return
 	}
-	if !r.refresh(ctx, &m, &resp.State, d, false) {
-		return
-	}
-	if enable && !m.AdmissionEnabled.ValueBool() {
-		tag := m.ETag.ValueString()
-		m.AdmissionEnabled = types.BoolValue(true)
-		r.patch(ctx, &m, map[string]any{"admissionEnabled": true}, tag, &resp.State, d)
-	}
+	r.refresh(ctx, &m, &resp.State, d, false)
 }
 
 func (r *sandboxProfileResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -241,12 +242,23 @@ func (r *sandboxProfileResource) Read(ctx context.Context, req resource.ReadRequ
 	}
 }
 
+// A service rollback can remove the route while the profile still exists.
+// Keep the ID and its grants unless the API identifies the missing resource
+// or the parent cluster is itself gone from an accessible project.
+func (r *sandboxProfileResource) gone(ctx context.Context, m *sandboxProfileModel, err error) (bool, error) {
+	var e *client.Error
+	if errors.As(err, &e) && e.StatusCode == http.StatusNotFound && e.Code == "not_found" && e.Message == "Sandbox profile not found" {
+		return confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err)
+	}
+	return missingSandboxCluster(ctx, r.client, m.ProjectID.ValueString(), m.ClusterID.ValueString(), err)
+}
+
 func (r *sandboxProfileResource) refresh(ctx context.Context, m *sandboxProfileModel, state *tfsdk.State, d *diag.Diagnostics, forget bool) bool {
 	var v sandboxProfileView
 	tag, err := readSandbox(ctx, r.client, r.path(m, m.ID.ValueString()), &v)
 	if err != nil {
 		if forget && isNotFound(err) {
-			if missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); missing {
+			if missing, e := r.gone(ctx, m, err); missing {
 				state.RemoveResource(ctx)
 				return false
 			} else {
@@ -366,14 +378,16 @@ func (r *sandboxProfileResource) Delete(ctx context.Context, req resource.Delete
 			}
 		case errors.As(err, &e) && e.StatusCode == 409 && e.Code == "operation_in_progress":
 		default:
-			if missing, checkErr := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); !missing {
+			if missing, checkErr := r.gone(ctx, &m, err); !missing {
 				apiError(d, checkErr)
 			}
 			return
 		}
 	}
-	if err := waitRemoved(ctx, r.client, p); err != nil {
-		apiError(d, err)
+	if err := waitForMissing(ctx, r.client, p); err != nil {
+		if missing, checkErr := r.gone(ctx, &m, err); !missing {
+			apiError(d, checkErr)
+		}
 	}
 }
 

@@ -78,7 +78,7 @@ func TestAccKubernetesSandboxLifecycle(t *testing.T) {
 			changes = append(changes, "create paused")
 			accept(profileID)
 		case r.URL.Path == item && profile == nil:
-			respond(404, map[string]any{"error": map[string]any{"code": "not_found"}})
+			respond(404, map[string]any{"error": map[string]any{"code": "not_found", "message": "Sandbox profile not found"}})
 		case r.URL.Path == item && r.Method == "GET":
 			w.Header().Set("ETag", tag)
 			respond(200, profile)
@@ -163,6 +163,7 @@ resource "ezghcloud_kubernetes_sandbox_scheduling" "cluster" {
 			}
 			return nil
 		}, Steps: []resource.TestStep{
+			{Config: enabled, PlanOnly: true, ExpectError: regexp.MustCompile("Create a paused Sandbox profile")},
 			{Config: strings.Replace(paused, " completed_pod_retention_seconds = 60", "", 1), ExpectError: regexp.MustCompile("completed_pod_retention_seconds")},
 			{Config: strings.Replace(paused, "max_pods = 4", "max_pods = 301", 1), ExpectError: regexp.MustCompile("Invalid Sandbox Pod limit")},
 			{Config: strings.Replace(paused, `scope = "Cluster"`, `scope = "Namespace"`, 1), ExpectError: regexp.MustCompile("Namespace scope requires")},
@@ -175,7 +176,8 @@ resource "ezghcloud_kubernetes_sandbox_scheduling" "cluster" {
 				resource.TestCheckResourceAttr(profileResource, "generation", "1"),
 				resource.TestCheckNoResourceAttr(profileResource, "namespace_uid"))},
 			{Config: enabled, ConfigPlanChecks: action(profileResource, plancheck.ResourceActionUpdate), Check: resource.TestCheckResourceAttr(profileResource, "completed_pod_retention_seconds", "0")},
-			{Config: strings.Replace(enabled, "sbn_123456789abc", "sbn_000000000001", 1), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: strings.Replace(enabled, "sbn_123456789abc", "sbn_000000000001", 1), PlanOnly: true, ExpectError: regexp.MustCompile("Create a paused Sandbox profile")},
+			{Config: strings.Replace(paused, "sbn_123456789abc", "sbn_000000000001", 1), PlanOnly: true, ExpectNonEmptyPlan: true},
 			{Config: managed, Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr(schedulingResource, "id", clusterID),
 				resource.TestCheckResourceAttr(schedulingResource, "mode", "Default"),

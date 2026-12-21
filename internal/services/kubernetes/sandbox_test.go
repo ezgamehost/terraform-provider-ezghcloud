@@ -31,8 +31,24 @@ func namespacePlan(ctx context.Context) sandboxProfileModel {
 	}
 }
 
-// A denied activation must leave the real, paused profile in state. Retrying
-// can then use its resource name for the Bot grant, without another POST.
+// Never return a failed activation from Create. Terraform taints partial
+// creates and a replacement would discard the ID used by the launch grant.
+func TestSandboxProfileMustBeCreatedPaused(t *testing.T) {
+	ctx := t.Context()
+	r := &sandboxProfileResource{client: testClient(t, func(w http.ResponseWriter, req *http.Request) {
+		t.Errorf("unexpected %s before a paused apply", req.Method)
+		w.WriteHeader(400)
+	})}
+	m := namespacePlan(ctx)
+	p := asState(t, r, &m)
+	plan := tfsdk.Plan{Schema: p.Schema, Raw: p.Raw}
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: p.Schema}}
+	r.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
+	if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "admission_enabled = false") {
+		t.Fatalf("expected instructions to apply paused: %v", resp.Diagnostics)
+	}
+}
+
 func TestSandboxProfileActivationDenied(t *testing.T) {
 	ctx := t.Context()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +78,7 @@ func TestSandboxProfileActivationDenied(t *testing.T) {
 				t.Errorf("wrong activation %v %v", body, err)
 			}
 			w.WriteHeader(403)
-			fmt.Fprint(w, `{"error":{"code":"access_denied","message":"not for display","permission":"kubernetes.sandboxProfiles.launch"}}`)
+			fmt.Fprint(w, `{"error":{"code":"access_denied","message":"not for display","permission":"kubernetes.sandboxProfiles.update"}}`)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(400)
@@ -70,14 +86,25 @@ func TestSandboxProfileActivationDenied(t *testing.T) {
 	})
 	r := &sandboxProfileResource{client: c}
 	m := namespacePlan(ctx)
+	m.AdmissionEnabled = types.BoolValue(false)
 	p := asState(t, r, &m)
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: p.Schema}}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: p.Schema, Raw: p.Raw}}, &resp)
-	if !resp.Diagnostics.HasError() || strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "not for display") {
-		t.Fatalf("expected safe denial: %v", resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	if d := resp.State.Get(ctx, &m); d.HasError() {
+		t.Fatal(d)
+	}
+	m.AdmissionEnabled = types.BoolValue(true)
+	planned := asState(t, r, &m)
+	u := resource.UpdateResponse{State: resp.State}
+	r.Update(ctx, resource.UpdateRequest{State: resp.State, Plan: tfsdk.Plan{Schema: p.Schema, Raw: planned.Raw}}, &u)
+	if !u.Diagnostics.HasError() || strings.Contains(u.Diagnostics.Errors()[0].Detail(), "not for display") {
+		t.Fatalf("expected safe denial: %v", u.Diagnostics)
 	}
 	var got sandboxProfileModel
-	if d := resp.State.Get(ctx, &got); d.HasError() || got.ID.ValueString() != testProfile || got.NamespaceUID.ValueString() != testUID ||
+	if d := u.State.Get(ctx, &got); d.HasError() || got.ID.ValueString() != testProfile || got.NamespaceUID.ValueString() != testUID ||
 		got.AdmissionEnabled.ValueBool() || got.OperationID.ValueString() != "create" || got.ETag.ValueString() != `"profile-1"` {
 		t.Fatalf("lost paused profile: %v %#v", d, got)
 	}
@@ -150,6 +177,52 @@ func TestSandboxProfilePauseReview(t *testing.T) {
 		}
 	}
 }
+func TestSandboxProfileMissingEndpoint(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, msg        string
+		cluster, project int
+		forget           bool
+	}{
+		{"route missing", "Route not found", 200, 200, false},
+		{"profile removed", "Sandbox profile not found", 200, 200, true},
+		{"cluster removed", "Cluster not found", 404, 200, true},
+		{"project inaccessible", "Sandbox profile not found", 200, 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				code := 404
+				if strings.HasSuffix(r.URL.Path, "/"+testCluster) {
+					code = tc.cluster
+				}
+				if strings.HasSuffix(r.URL.Path, "/prj_test") {
+					code = tc.project
+				}
+				w.WriteHeader(code)
+				fmt.Fprintf(w, `{"error":{"code":"not_found","message":%q}}`, tc.msg)
+			})
+			r := &sandboxProfileResource{client: c}
+			m := namespacePlan(ctx)
+			m.ID, m.OrganizationID, m.Status, m.ETag = types.StringValue(testProfile), types.StringValue(c.OrganizationID), types.StringValue("active"), types.StringValue(`"profile-1"`)
+			old := asState(t, r, &m)
+			read := resource.ReadResponse{State: old}
+			r.Read(ctx, resource.ReadRequest{State: old}, &read)
+			if read.Diagnostics.HasError() == tc.forget || read.State.Raw.IsNull() != tc.forget {
+				t.Errorf("unexpected read: %v", read.Diagnostics)
+			}
+			for _, status := range []string{"active", "deleting"} {
+				m.Status = types.StringValue(status)
+				old = asState(t, r, &m)
+				del := resource.DeleteResponse{State: old}
+				r.Delete(ctx, resource.DeleteRequest{State: old}, &del)
+				if del.Diagnostics.HasError() == tc.forget {
+					t.Errorf("unexpected %s delete: %v", status, del.Diagnostics)
+				}
+			}
+		})
+	}
+}
+
 func TestSandboxSchedulingMissingEndpoint(t *testing.T) {
 	ctx := t.Context()
 	for _, tc := range []struct {

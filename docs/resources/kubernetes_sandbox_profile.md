@@ -47,7 +47,7 @@ resource "ezghcloud_kubernetes_sandbox_profile" "example" {
 
 ### Optional
 
-- `admission_enabled` (Boolean) Defaults to false. The API always creates a paused profile. Setting true requests a separate activation after creation. The cluster Bot needs kubernetes.sandboxProfiles.launch on the profile, network.subnets.get on the subnet and firewall.firewalls.attach on the node firewall.
+- `admission_enabled` (Boolean) Defaults to false. Create or replace the profile with admission disabled. Enable it in a later apply after granting the cluster Bot kubernetes.sandboxProfiles.launch on the new profile, network.subnets.get on the subnet and firewall.firewalls.attach on the node firewall.
 - `match_labels` (Map of String) Up to 50 literal label equalities. All must match. Empty selects the entire namespace and is required for Cluster scope. Changing the selector replaces the profile.
 - `namespace` (String) Existing application namespace. Required for Namespace scope and omitted for Cluster. Changing it replaces the profile.
 - `operation_timeout` (String) Maximum wait for each operation. Defaults to 30m.
