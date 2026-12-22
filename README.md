@@ -10,7 +10,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.23.0"
+      version = "~> 0.24.0"
     }
   }
 }
@@ -38,9 +38,8 @@ See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-d
 
 ## Kubernetes Auto Mode
 
-The source checkout supports an optional [Auto Mode block](docs/resources/kubernetes_cluster.md)
-for new clusters on an eligible Kubernetes version and project. Until a signed release includes
-this block, use a local development override for this checkout.
+Starting with v0.24.0, you can add an [Auto Mode block](docs/resources/kubernetes_cluster.md)
+when creating a cluster on a supported Kubernetes version in an eligible project.
 
 Set `auto_mode.node_bot` to a worker Bot and give the cluster Bot permission to pass it.
 A default limit of five includes three general slots, one large slot and a replacement slot.
@@ -223,6 +222,11 @@ The workflow runs the full CI suite, builds Linux, macOS and Windows binaries fo
 amd64 and arm64, verifies signed checksums, and publishes a GitHub release. Manual
 runs create the version tag from main after verification. Published versions are
 immutable; prereleases do not replace the latest stable version.
+
+Check Git tags and GitHub releases for version conflicts. Wait until the release is
+public before requesting download metadata from the EZGH registry. An early request
+can cache a 404 for the shared checksum file and block downloads for every platform
+at that edge.
 
 Repository signing secrets are configured. The public key is in
 [keys/release-signing.asc](keys/release-signing.asc). The EZGH registry serves
