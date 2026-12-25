@@ -45,6 +45,7 @@ type fakeAPI struct {
 
 	unreachable bool
 	busy        string
+	lose        bool // every PATCH is carried out, and its answer lost
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +121,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(200, f.objects[p])
 	case r.Method == "PATCH":
 		change()
+		if f.lose {
+			panic(http.ErrAbortHandler)
+		}
 		answer(200, f.objects[p])
 	case r.Method == "DELETE" && p == vault && f.locked:
 		f.deletes++
@@ -268,6 +272,19 @@ func TestAccVaultCreateFails(t *testing.T) {
 			}
 			return nil
 		}},
+	}})
+}
+
+// A change that was carried out succeeds even when no answer ever came.
+func TestAccChangesWithoutAnAnswer(t *testing.T) {
+	f, pb := start(t)
+	config := func(name, days string) string {
+		return pb + strings.Replace(protected(""), `= "main"`, `= "`+name+`"`, 1) + planConfig(vaultID, "resource_ids = [\"vol_a\"]\nschedule = { cron = \"0 3 * * *\" }\nretention = { days = "+days+" }")
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config("main", "7")},
+		{PreConfig: func() { f.lose = true }, Config: config("renamed", "14"), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr("ezghcloud_backups_vault.main", "name", "renamed"), resource.TestCheckResourceAttr("ezghcloud_backups_plan.nightly", "retention.days", "14"))},
 	}})
 }
 

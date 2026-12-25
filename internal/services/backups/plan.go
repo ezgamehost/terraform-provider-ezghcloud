@@ -196,7 +196,7 @@ func (r *planResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 	body["vaultId"] = m.VaultID.ValueString()
-	out, err := r.client.Do(ctx, service, "POST", client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "plans"), body)
+	out, err := write(ctx, r.client.WithTimeout(slowTimeout), "POST", client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "plans"), body)
 	if err != nil {
 		apiError(&resp.Diagnostics, requestFailed, err)
 		return
@@ -301,7 +301,12 @@ func (r *planResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 		return
 	}
-	out, err := r.client.Do(ctx, service, "PATCH", r.path(m), body)
+	out, err := write(ctx, r.client.WithTimeout(slowTimeout), "PATCH", r.path(m), body)
+	if unanswered(err) {
+		if now, readErr := r.client.Do(ctx, service, "GET", r.path(m), nil); readErr == nil && m.applied(ctx, now, r.client.OrganizationID, body) {
+			out, err = now, nil
+		}
+	}
 	if err != nil {
 		apiError(&resp.Diagnostics, requestFailed, err)
 		return
@@ -314,13 +319,27 @@ func (r *planResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
+// applied is whether the plan read back after a change whose answer was lost has all of body's fields.
+func (m planModel) applied(ctx context.Context, out *client.Response, org string, body map[string]any) bool {
+	if m.decode(ctx, out, org) != nil {
+		return false
+	}
+	now, d := m.body(ctx)
+	for k, v := range body {
+		if !reflect.DeepEqual(now[k], v) {
+			return false
+		}
+	}
+	return !d.HasError()
+}
+
 func (r *planResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var m planModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
 		return
 	}
-	if _, err := r.client.Do(ctx, service, "DELETE", r.path(m), nil); err != nil {
+	if _, err := write(ctx, r.client, "DELETE", r.path(m), nil); err != nil {
 		if missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); !missing {
 			apiError(&resp.Diagnostics, requestFailed, e)
 		}

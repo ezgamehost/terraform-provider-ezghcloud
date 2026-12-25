@@ -100,6 +100,18 @@ func New(cfg Config) *Client {
 	return &Client{OrganizationID: cfg.OrganizationID, token: cfg.Token, version: cfg.Version, endpoints: endpoints, http: hc}
 }
 
+// WithTimeout is c with its own limit on each request, for routes that may take longer than most.
+func (c *Client) WithTimeout(d time.Duration) *Client {
+	out, hc := *c, *c.http
+	hc.Timeout, out.http = d, &hc
+	return &out
+}
+
+// NoAnswerError is a request that may have been carried out: its answer was lost.
+type NoAnswerError string
+
+func (e NoAnswerError) Error() string { return string(e) }
+
 func OrgPath(org, collection string, ids ...string) string {
 	p := "/v1/organizations/" + url.PathEscape(org) + "/" + url.PathEscape(collection)
 	for _, id := range ids {
@@ -177,7 +189,7 @@ func (c *Client) DoWithHeaders(ctx context.Context, service, method, path string
 				return nil, ctx.Err()
 			}
 			if !resend {
-				return nil, errors.New("API request failed before a response was received; refresh state before retrying")
+				return nil, NoAnswerError("API request failed before a response was received; refresh state before retrying")
 			}
 			if err := sleep(ctx, time.Duration(attempt+1)*time.Second); err != nil {
 				return nil, err
@@ -188,7 +200,7 @@ func (c *Client) DoWithHeaders(ctx context.Context, service, method, path string
 		raw.Body.Close()
 		if readErr != nil {
 			if !resend {
-				return nil, errors.New("failed reading API response; refresh state before retrying")
+				return nil, NoAnswerError("failed reading API response; refresh state before retrying")
 			}
 			if err := sleep(ctx, time.Duration(attempt+1)*time.Second); err != nil {
 				return nil, err

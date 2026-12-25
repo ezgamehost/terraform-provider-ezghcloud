@@ -4,10 +4,12 @@ package backups
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
@@ -57,6 +59,40 @@ func computed(description string) schema.StringAttribute {
 func tagsAttribute() schema.MapAttribute {
 	return schema.MapAttribute{Optional: true, Computed: true, ElementType: types.StringType, Description: "Resource tags.",
 		Default: mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{}))}
+}
+
+var (
+	// slowTimeout is for the routes that may take the API two minutes: creating and changing a vault or a plan.
+	slowTimeout = 130 * time.Second
+	retryPause  = 2 * time.Second
+)
+
+// write sends a change, and sends it again with the same Idempotency-Key when its answer was lost or the
+// API is still working on it. Every Backups write takes the key.
+func write(ctx context.Context, c *client.Client, method, path string, body any) (*client.Response, error) {
+	key, start := http.Header{"Idempotency-Key": {rand.Text()}}, time.Now()
+	for try := 1; ; try++ {
+		out, err := c.DoWithHeaders(ctx, service, method, path, body, key)
+		if !unanswered(err) || (try >= 3 && (!stillWorking(err) || time.Since(start) > slowTimeout)) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(retryPause):
+		}
+	}
+}
+
+func stillWorking(err error) bool {
+	var e *client.Error
+	return errors.As(err, &e) && e.Code == "idempotency_in_progress"
+}
+
+// unanswered is whether a write that failed with err may still have been, or be, carried out.
+func unanswered(err error) bool {
+	var e *client.Error
+	return errors.As(err, new(client.NoAnswerError)) || stillWorking(err) || (errors.As(err, &e) && e.StatusCode >= 500)
 }
 
 // operationResourceID is the slug that ends the operation target's resource name.

@@ -177,7 +177,7 @@ func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.client.Do(ctx, service, "POST", client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "vaults"), body)
+	out, err := write(ctx, r.client.WithTimeout(slowTimeout), "POST", client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "vaults"), body)
 	if err != nil {
 		apiError(&resp.Diagnostics, requestFailed, err)
 		return
@@ -303,18 +303,45 @@ func (r *vaultResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	if len(body) > 0 {
-		if _, err := r.client.Do(ctx, service, "PATCH", r.path(m), body); err != nil {
+		if _, err := write(ctx, r.client.WithTimeout(slowTimeout), "PATCH", r.path(m), body); err != nil && !(unanswered(err) && r.applied(ctx, m, old, body)) {
 			apiError(&resp.Diagnostics, requestFailed, err)
 			return
 		}
 	}
 	if !m.MinimumRetentionDays.Equal(old.MinimumRetentionDays) {
-		if _, err := r.client.Do(ctx, service, "POST", r.path(m, "protect"), map[string]any{"minimumRetentionDays": m.MinimumRetentionDays.ValueInt64()}); err != nil {
+		body = map[string]any{"minimumRetentionDays": m.MinimumRetentionDays.ValueInt64()}
+		if _, err := write(ctx, r.client, "POST", r.path(m, "protect"), body); err != nil && !(unanswered(err) && r.applied(ctx, m, old, body)) {
 			apiError(&resp.Diagnostics, requestFailed, err)
 			return
 		}
 	}
 	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+}
+
+// applied reads the vault back after a change whose answer was lost: whether it has all of body's fields.
+// A new secret access key can't be read back, so it counts only when it came with a new access key ID.
+func (r *vaultResource) applied(ctx context.Context, m, old vaultModel, body map[string]any) bool {
+	now := m
+	if r.read(ctx, &now) != nil {
+		return false
+	}
+	for field := range body {
+		same := false
+		switch field {
+		case "name":
+			same = now.Name.Equal(m.Name)
+		case "tags":
+			same = now.Tags.Equal(m.Tags)
+		case "s3":
+			same = now.S3 != nil && now.S3.AccessKeyID.Equal(m.S3.AccessKeyID) && !m.S3.AccessKeyID.Equal(old.S3.AccessKeyID)
+		case "minimumRetentionDays":
+			same = now.MinimumRetentionDays.Equal(m.MinimumRetentionDays)
+		}
+		if !same {
+			return false
+		}
+	}
+	return true
 }
 
 // busyWith is the unfinished operation that a refusal names, or "".
@@ -339,14 +366,14 @@ func (r *vaultResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.client.Do(ctx, service, "DELETE", r.path(m), nil)
+	out, err := write(ctx, r.client, "DELETE", r.path(m), nil)
 	// The vault is still being created or deleted, by an apply that stopped waiting: wait, then ask again.
 	for tries := 0; tries < 3 && busyWith(err) != ""; tries++ {
 		if waitErr := r.client.Wait(ctx, service, client.OrgPath(r.client.OrganizationID, "operations", busyWith(err))); ctx.Err() != nil {
 			err = waitErr
 			break
 		}
-		out, err = r.client.Do(ctx, service, "DELETE", r.path(m), nil)
+		out, err = write(ctx, r.client, "DELETE", r.path(m), nil)
 	}
 	if err == nil {
 		err = waitResponse(ctx, r.client, out)
