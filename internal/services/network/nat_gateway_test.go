@@ -12,6 +12,7 @@ import (
 // A wait's limit is the timeouts block's, 20 minutes without one; a value that isn't a positive
 // duration is an error, never a silent default.
 func TestNATGatewayTimeouts(t *testing.T) {
+	t.Parallel()
 	block := func(create attr.Value) types.Object {
 		return types.ObjectValueMust(natTimeoutTypes, map[string]attr.Value{"create": create, "delete": types.StringNull()})
 	}

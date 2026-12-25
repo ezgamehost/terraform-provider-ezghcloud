@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -258,13 +259,18 @@ data "ezghcloud_lake_table" "orders" {
 }
 `
 
+// Every test configures the provider from the same environment; t.Setenv would rule out t.Parallel.
+func TestMain(m *testing.M) {
+	_ = os.Setenv("EZGHCLOUD_API_TOKEN", "fixture")
+	_ = os.Setenv("EZGHCLOUD_ORGANIZATION_ID", org)
+	os.Exit(m.Run())
+}
+
 func setup(t *testing.T) (*fixture, string) {
 	t.Helper()
 	f := &fixture{objects: make(map[string]object)}
 	s := httptest.NewServer(f)
 	t.Cleanup(s.Close)
-	t.Setenv("EZGHCLOUD_API_TOKEN", "fixture")
-	t.Setenv("EZGHCLOUD_ORGANIZATION_ID", org)
 	return f, fmt.Sprintf(`provider "ezghcloud" {
   endpoints = {lake = %[1]q, orgs = %[1]q}
 }
@@ -278,6 +284,7 @@ const (
 )
 
 func TestAccLakeLifecycle(t *testing.T) {
+	t.Parallel()
 	f, cfg := setup(t)
 	v2 := strings.Replace(cfg, "  ]", `    { name = "amount", type = "decimal(12,2)" },
   ]
@@ -329,6 +336,7 @@ func TestAccLakeLifecycle(t *testing.T) {
 }
 
 func TestAccLakeCreatedTableSurvivesMaintenanceFailure(t *testing.T) {
+	t.Parallel()
 	f, cfg := setup(t)
 	f.refusePolicyOnce = true
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
@@ -348,6 +356,7 @@ func TestAccLakeCreatedTableSurvivesMaintenanceFailure(t *testing.T) {
 }
 
 func TestAccLakeCustomerDetach(t *testing.T) {
+	t.Parallel()
 	f, cfg := setup(t)
 	cfg = strings.Replace(cfg, `name = "events"`, `name = "events"
   storage_mode = "customer"
@@ -373,6 +382,7 @@ func TestAccLakeCustomerDetach(t *testing.T) {
 }
 
 func TestAccLakeUnpartitionedReplacement(t *testing.T) {
+	t.Parallel()
 	_, cfg := setup(t)
 	unpartitioned := strings.Replace(strings.Replace(cfg, `name = "orders"`, `name = "unpartitioned"`, 1), `  partition_by_day = "ts"`, "", 1)
 	omit := strings.Replace(unpartitioned, "  history_hours = 72", "", 1)
@@ -385,6 +395,7 @@ func TestAccLakeUnpartitionedReplacement(t *testing.T) {
 }
 
 func TestAccLakeValidation(t *testing.T) {
+	t.Parallel()
 	f, cfg := setup(t)
 	steps := []resource.TestStep{}
 	for _, bad := range []struct{ from, to, why string }{

@@ -31,6 +31,11 @@ func newPreviewCLI(t *testing.T, tool string) previewCLI {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Go's test cache can't see what the build below reads. main.go is all of it that isn't in this
+	// test binary too: reading it makes it an input of the result.
+	if _, err := os.ReadFile("../../../main.go"); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(bin, "terraform-provider-ezghcloud"), "../../..")

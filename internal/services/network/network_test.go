@@ -16,6 +16,7 @@ import (
 )
 
 func TestImportsAreScopedAndCanonical(t *testing.T) {
+	t.Parallel()
 	org, project, id, err := parseImport("org_test/prj_test/vpc_abcdefghijkl", "vpc_")
 	if err != nil || org != "org_test" || project != "prj_test" || id != "vpc_abcdefghijkl" {
 		t.Fatalf("%q %q %q %v", org, project, id, err)
@@ -33,6 +34,7 @@ func initialVPC() vpcModel {
 	}
 }
 func TestVPCLifecycleAndMissingParentPreservesState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	deleted := false
 	denyParent := false
@@ -118,6 +120,7 @@ func TestVPCLifecycleAndMissingParentPreservesState(t *testing.T) {
 }
 
 func TestMalformedVPCResponseCannotEraseIdentity(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
 	defer server.Close()
 	r := &vpcResource{client: client.New(client.Config{OrganizationID: "org_test", Endpoints: map[string]string{"network": server.URL}})}
@@ -144,6 +147,7 @@ func TestMalformedVPCResponseCannotEraseIdentity(t *testing.T) {
 }
 
 func TestFirewallRulesPreserveNullAndEmpty(t *testing.T) {
+	t.Parallel()
 	rules := []ruleModel{{Direction: types.StringValue("inbound"), Protocol: types.StringValue("tcp"), PeerCIDR: types.StringValue("10.0.0.0/8"), PeerFirewallID: types.StringNull(), PortsFrom: types.Int64Value(22), PortsTo: types.Int64Value(22), ICMPType: types.Int64Null(), ICMPCode: types.Int64Null(), Description: types.StringValue("")}}
 	wire, err := encodeRules(rules)
 	if err != nil {
@@ -163,6 +167,7 @@ func TestFirewallRulesPreserveNullAndEmpty(t *testing.T) {
 }
 
 func TestFirewallRejectsAmbiguousPeersAndInvalidPorts(t *testing.T) {
+	t.Parallel()
 	base := ruleModel{Direction: types.StringValue("inbound"), Protocol: types.StringValue("tcp"), PeerCIDR: types.StringValue("10.0.0.0/8"), PeerFirewallID: types.StringNull(), PortsFrom: types.Int64Null(), PortsTo: types.Int64Null(), ICMPType: types.Int64Null(), ICMPCode: types.Int64Null()}
 	invalid := base
 	invalid.PeerFirewallID = types.StringValue("fwl_abcdefghijkl")
@@ -178,6 +183,7 @@ func TestFirewallRejectsAmbiguousPeersAndInvalidPorts(t *testing.T) {
 }
 
 func TestResourceSchemasValidate(t *testing.T) {
+	t.Parallel()
 	for _, newResource := range Resources() {
 		r := newResource()
 		var response resource.SchemaResponse
@@ -195,6 +201,7 @@ func initialFirewall() firewallModel {
 }
 
 func TestFirewallOwnsEmptyRulesAndUsesConditionalReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	etag := `"one"`
 	replaced := false
@@ -272,6 +279,7 @@ func TestFirewallOwnsEmptyRulesAndUsesConditionalReplacement(t *testing.T) {
 }
 
 func TestRuleDatabasePeer(t *testing.T) {
+	t.Parallel()
 	rule := ruleModel{Direction: types.StringValue("inbound"), Protocol: types.StringValue("tcp"), PeerDatabaseID: types.StringValue("dbi_4k2m9x0a7qpe"), PortsFrom: types.Int64Value(5432), PortsTo: types.Int64Value(5432)}
 	wire, err := encodeRules([]ruleModel{rule})
 	if err != nil {
@@ -292,6 +300,7 @@ func TestRuleDatabasePeer(t *testing.T) {
 }
 
 func TestRulePeerSandboxSubnet(t *testing.T) {
+	t.Parallel()
 	rule := ruleModel{Direction: types.StringValue("inbound"), Protocol: types.StringValue("tcp"), PeerSandboxSubnetID: types.StringValue("sbn_4k2m9x0a7qpe"), PortsFrom: types.Int64Value(443), PortsTo: types.Int64Value(443)}
 	wire, err := encodeRules([]ruleModel{rule})
 	if err != nil {

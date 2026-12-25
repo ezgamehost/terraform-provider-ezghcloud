@@ -58,6 +58,7 @@ func (a *autoFixture) serve(w http.ResponseWriter, r *http.Request, body map[str
 }
 
 func TestAccKubernetesAutoMode(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := "ezghcloud_kubernetes_cluster.shop"
 	slug := "kcl_000000000001"
@@ -136,6 +137,7 @@ resource "ezghcloud_kubernetes_cluster" "shop" {
 }
 
 func TestAccAutoCreatePolicyRecovery(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.mu.Lock()
 	f.rejectFirstPolicy = true

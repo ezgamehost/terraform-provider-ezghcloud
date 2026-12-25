@@ -145,6 +145,7 @@ data "ezghcloud_cdn_distribution" "web" {
 }
 
 func TestAccCDNDistributionLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	domain := `domain {
  hostname = "www.example.com"
@@ -183,6 +184,7 @@ func TestAccCDNDistributionLifecycle(t *testing.T) {
 // replace bumps the ETag) is read again and the update retried once; a change to what this
 // resource manages still stops it.
 func TestAccCDNDistributionETagMovedByWAF(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config(f, true, "")},
@@ -213,6 +215,7 @@ func TestAccCDNDistributionETagMovedByWAF(t *testing.T) {
 
 // An origin or domain list built from other resources is unknown at plan: validation waits for it.
 func TestAccCDNDistributionUnknownAtPlan(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: f.provider() + `
@@ -238,6 +241,7 @@ resource "ezghcloud_cdn_distribution" "web" {
 // replace sends it back as last read. Caching it manages: turned on elsewhere and not in config,
 // the update turns it off.
 func TestAccCDNDistributionKeepsUnmanaged(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const slug = "cdn_000000000001"
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
@@ -265,6 +269,7 @@ func TestAccCDNDistributionKeepsUnmanaged(t *testing.T) {
 // Caching set in config is sent and reads back without a diff; taken out of config, it's off and
 // left out of the replace.
 func TestAccCDNDistributionCache(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	withCache := func(c string) string {
 		return f.provider() + `

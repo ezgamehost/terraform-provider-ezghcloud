@@ -34,6 +34,7 @@ func replaces(t *testing.T, s schema.Schema, name string) bool {
 }
 
 func TestSchemasReplaceOnlyWhatMoves(t *testing.T) {
+	t.Parallel()
 	w := schemaOf(&warehouseResource{})
 	for _, name := range []string{"project_id", "subnet_id", "storage_kind", "from_backup"} {
 		if !replaces(t, w, name) {
@@ -72,6 +73,7 @@ func TestSchemasReplaceOnlyWhatMoves(t *testing.T) {
 }
 
 func TestUserWritesNoPasswordToState(t *testing.T) {
+	t.Parallel()
 	for _, s := range []schema.Schema{schemaOf(&userResource{}), schemaOf(&warehouseResource{}), schemaOf(&connectionResource{})} {
 		for name, a := range s.Attributes {
 			if strings.Contains(name, "password") {
@@ -98,6 +100,7 @@ func validate(t *testing.T, s schema.Schema, attr, value string) bool {
 
 // The names warehouse-api takes, refused at plan at the regex's edges.
 func TestNameValidatorsMatchTheAPI(t *testing.T) {
+	t.Parallel()
 	d := schemaOf(&databaseResource{})
 	for _, ok := range []string{"My_DB", "_x", strings.Repeat("a", 64)} {
 		if !validate(t, d, "name", ok) {

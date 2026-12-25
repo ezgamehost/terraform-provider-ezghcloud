@@ -10,6 +10,7 @@ import (
 )
 
 func TestWarnManagedDNS(t *testing.T) {
+	t.Parallel()
 	detail := "Link the zone again"
 	var failed authorizationView
 	failed.ManagedDNS = &struct {
@@ -32,6 +33,7 @@ func TestWarnManagedDNS(t *testing.T) {
 
 // Unlinking releases the records: they stay in the zone, the customer's own.
 func TestDNSZoneIDSaysRecordsStay(t *testing.T) {
+	t.Parallel()
 	var resp resource.SchemaResponse
 	(&authorizationResource{}).Schema(context.Background(), resource.SchemaRequest{}, &resp)
 	if d := resp.Schema.Attributes["dns_zone_id"].GetDescription(); !strings.Contains(d, "stay in it as your own") || strings.Contains(d, "removes") {

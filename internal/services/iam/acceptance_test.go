@@ -18,6 +18,7 @@ import (
 )
 
 func TestAccIAMLifecycle(t *testing.T) {
+	t.Parallel()
 	mu := sync.Mutex{}
 	entities := map[string]map[string]any{}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +135,7 @@ func TestAccIAMLifecycle(t *testing.T) {
 }
 
 func TestAccAPIKeySecretSurvivesRefresh(t *testing.T) {
+	t.Parallel()
 	mu := sync.Mutex{}
 	active := false
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +186,7 @@ func TestAccAPIKeySecretSurvivesRefresh(t *testing.T) {
 }
 
 func TestAccOIDCKeySourceTransitions(t *testing.T) {
+	t.Parallel()
 	mu := sync.Mutex{}
 	var current map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

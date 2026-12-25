@@ -32,6 +32,7 @@ func initialNetworkGateway(vpcID types.String) networkGatewayModel {
 }
 
 func TestNetworkGatewayImportParsing(t *testing.T) {
+	t.Parallel()
 	org, project, id, err := parseImport("org_test/prj_test/ngw_abcdefghijkl", "ngw_")
 	if err != nil || org != "org_test" || project != "prj_test" || id != "ngw_abcdefghijkl" {
 		t.Fatalf("%q %q %q %v", org, project, id, err)
@@ -44,6 +45,7 @@ func TestNetworkGatewayImportParsing(t *testing.T) {
 }
 
 func TestNetworkGatewayLifecycleAttachDetachAndDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const vpcA = "vpc_aaaaaaaaaaaa"
 	const vpcB = "vpc_bbbbbbbbbbbb"
@@ -310,6 +312,7 @@ func TestNetworkGatewayLifecycleAttachDetachAndDelete(t *testing.T) {
 }
 
 func TestMalformedNetworkGatewayResponseCannotEraseIdentity(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	}))
@@ -338,6 +341,7 @@ func TestMalformedNetworkGatewayResponseCannotEraseIdentity(t *testing.T) {
 }
 
 func TestNetworkGatewayDataSourceLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const vpcA = "vpc_aaaaaaaaaaaa"
 	const gwID = "ngw_abcdefghijkl"

@@ -307,6 +307,7 @@ data "ezghcloud_kubernetes_cluster" "prod" {
 `
 
 func TestAccKubernetesLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// The cluster comes with coredns, as every cluster does; the coredns resource takes it over.
 	config := func(version, cidrs string, max int, cfg, groups, bot string, metrics bool) string {
@@ -390,6 +391,7 @@ func TestAccKubernetesLifecycle(t *testing.T) {
 // The provider serves every Kubernetes resource and data source, and its endpoints description
 // names the service.
 func TestKubernetesIsServed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	p := provider.New("test")()
 	var resources, dataSources []string
@@ -420,6 +422,7 @@ func TestKubernetesIsServed(t *testing.T) {
 
 // An endpoints.kubernetes override is accepted like any other service's.
 func TestKubernetesEndpointOverride(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	p := provider.New("test")()
 	var sr framework.SchemaResponse

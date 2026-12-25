@@ -16,6 +16,7 @@ import (
 )
 
 func TestAccComputeStorageLifecycle(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	objects := map[string]map[string]any{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +178,7 @@ data "ezghcloud_volume" "disk" {
 }
 
 func TestAccInstanceDataSourceNullableFields(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"slug": "ins_123456789abc", "name": "store", "instanceType": "store.small", "status": "running", "rootVolumeId": nil, "bot": nil, "image": map[string]any{}, "networkInterfaceIds": []string{}, "volumeIds": []string{}, "tags": map[string]string{}})
@@ -196,6 +198,7 @@ func TestAccInstanceDataSourceNullableFields(t *testing.T) {
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){"ezghcloud": providerserver.NewProtocol6WithError(provider.New("test")())}, Steps: []resource.TestStep{{Config: config, Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr("data.ezghcloud_instance.store", "id", "ins_123456789abc"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "root_volume_id"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "bot_id"), resource.TestCheckNoResourceAttr("data.ezghcloud_instance.store", "image_id"))}}})
 }
 func TestAccVolumeSandboxAttachment(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/volumes/vol_123456789abc") {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)

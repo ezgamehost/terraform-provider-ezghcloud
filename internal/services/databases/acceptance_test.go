@@ -237,6 +237,7 @@ provider "ezghcloud" {
 }
 
 func TestAccDatabaseLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(instanceType string, size int, version string, workMem ...string) string {
 		mem := "8MB"
@@ -307,6 +308,7 @@ data "ezghcloud_database" "orders" {
 
 // The restore source is set once: removing or changing it updates state only, never the database.
 func TestAccDatabaseRestoreSourceSetOnce(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(source string) string {
 		return f.provider() + fmt.Sprintf(`
@@ -342,6 +344,7 @@ resource "ezghcloud_database" "restored" {
 }
 
 func TestAccDatabaseBackupLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := f.provider() + `
 resource "ezghcloud_database" "orders" {
@@ -385,6 +388,7 @@ data "ezghcloud_database_backup" "before" {
 }
 
 func TestAccDatabaseUserLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(preset string) string {
 		return f.provider() + fmt.Sprintf(`
@@ -547,6 +551,7 @@ func poolFixture(obj map[string]any) {
 }
 
 func TestAccDatabaseBranchAndPool(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(pool bool) string {
 		return f.provider() + fmt.Sprintf(`
@@ -652,6 +657,7 @@ func (f *fixture) replica(t *testing.T, w http.ResponseWriter, r *http.Request, 
 }
 
 func TestAccDatabaseReadReplica(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const name = "ezghcloud_database_read_replica.report"
 	config := f.provider() + `
@@ -711,6 +717,7 @@ data "ezghcloud_database_read_replica" "report" {
 }
 
 func TestAccDatabaseUserPolicies(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const addr = "ezghcloud_database_user.app"
 	config := func(extra string) string {

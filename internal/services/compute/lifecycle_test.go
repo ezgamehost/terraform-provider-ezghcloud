@@ -16,6 +16,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
+// Tests run in parallel, so none sets this for itself.
+func init() { deletePoll = time.Millisecond }
+
 func resourcePlan(t *testing.T, r resource.Resource, model any) tfsdk.Plan {
 	t.Helper()
 	ctx := context.Background()
@@ -34,6 +37,7 @@ func testClient(t *testing.T, h http.HandlerFunc) *client.Client {
 	return client.New(client.Config{OrganizationID: "org_test", Token: "test", Endpoints: map[string]string{"compute": s.URL, "blockstore": s.URL, "images": s.URL, "orgs": s.URL, "network": s.URL}})
 }
 func TestVolumeTimeoutRetainsIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -61,6 +65,7 @@ func TestVolumeTimeoutRetainsIdentity(t *testing.T) {
 	}
 }
 func TestInstanceLaunchPinsImageAndPreservesIndependentVolumes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var body map[string]any
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +112,7 @@ func TestInstanceLaunchPinsImageAndPreservesIndependentVolumes(t *testing.T) {
 	}
 }
 func TestRead404DoesNotForgetHiddenProject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
@@ -118,6 +124,7 @@ func TestRead404DoesNotForgetHiddenProject(t *testing.T) {
 	}
 }
 func TestVolumeGrowthRejectsShrink(t *testing.T) {
+	t.Parallel()
 	if validateGrowth("1073741824", "1073741823") == nil {
 		t.Fatal("shrink allowed")
 	}
@@ -127,6 +134,7 @@ func TestVolumeGrowthRejectsShrink(t *testing.T) {
 }
 
 func TestInstanceReadDoesNotAdoptRootVolume(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := "vol_aaaaaaaaaaaa"
 	m := instanceModel{}
@@ -140,6 +148,7 @@ func TestInstanceReadDoesNotAdoptRootVolume(t *testing.T) {
 	}
 }
 func TestSSHKeyReadPreservesConfiguredFormatting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	original := "ssh-ed25519 AAAA comment\n"
 	m := sshKeyModel{PublicKey: types.StringValue(original)}
@@ -150,6 +159,7 @@ func TestSSHKeyReadPreservesConfiguredFormatting(t *testing.T) {
 }
 
 func TestRefreshResumesPendingVolumeOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reads, operations := 0, 0
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +194,7 @@ func TestRefreshResumesPendingVolumeOperation(t *testing.T) {
 }
 
 func TestRefreshAfterOutOfBandDeleteWarns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/operations/") {
@@ -230,7 +241,7 @@ func deleteWaitsOutServer(status string, deletes, gets *int) http.HandlerFunc {
 }
 
 func TestInstanceDeleteWaitsOutTerminating(t *testing.T) {
-	deletePoll = time.Millisecond
+	t.Parallel()
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	r := &instanceResource{client: testClient(t, deleteWaitsOutServer("terminating", &deletes, &gets))}
@@ -247,7 +258,7 @@ func TestInstanceDeleteWaitsOutTerminating(t *testing.T) {
 }
 
 func TestVolumeDeleteWaitsOutDeleting(t *testing.T) {
-	deletePoll = time.Millisecond
+	t.Parallel()
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	r := &volumeResource{client: testClient(t, deleteWaitsOutServer("deleting", &deletes, &gets))}
@@ -261,7 +272,7 @@ func TestVolumeDeleteWaitsOutDeleting(t *testing.T) {
 }
 
 func TestVolumeDeleteBusyOtherStatusKeeps409(t *testing.T) {
-	deletePoll = time.Millisecond
+	t.Parallel()
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	r := &volumeResource{client: testClient(t, deleteWaitsOutServer("available", &deletes, &gets))}
@@ -277,6 +288,7 @@ func TestVolumeDeleteBusyOtherStatusKeeps409(t *testing.T) {
 // Host recovery's statuses (compute's K10): a recovering instance reads as transitional, one
 // waiting for capacity (impaired, with a reason the provider doesn't model) as settled.
 func TestReadInstanceRecoveryStatuses(t *testing.T) {
+	t.Parallel()
 	for body, transitional := range map[string]bool{
 		`{"id":"i1","slug":"ins_123456789abc","status":"recovering","statusReason":null}`:                                                                                                 true,
 		`{"id":"i1","slug":"ins_123456789abc","status":"impaired","statusReason":{"code":"recovery_waiting_for_capacity","message":"The instance restarts when capacity is available."}}`: false,
@@ -292,6 +304,7 @@ func TestReadInstanceRecoveryStatuses(t *testing.T) {
 	}
 }
 func TestVolumeOwnershipIsReadOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var owner volumeView
 	if err := json.Unmarshal([]byte(`{"slug":"vol_123456789abc","name":"claim","status":"in-use","sizeBytes":"1073741824","attachment":null,"sandboxAttachment":{"id":"0199f100-0000-7000-8000-000000000e07","sandbox":"sbx_123456789abc","sandboxResourceName":"ezgh:us-west-1:org_test:prj_test:sbx_123456789abc","state":"detaching","attachedAt":"2026-12-21T01:02:03.000Z"}}`), &owner); err != nil {

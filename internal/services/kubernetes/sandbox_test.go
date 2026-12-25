@@ -34,6 +34,7 @@ func namespacePlan(ctx context.Context) sandboxProfileModel {
 // Never return a failed activation from Create. Terraform taints partial
 // creates and a replacement would discard the ID used by the launch grant.
 func TestSandboxProfileMustBeCreatedPaused(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	r := &sandboxProfileResource{client: testClient(t, func(w http.ResponseWriter, req *http.Request) {
 		t.Errorf("unexpected %s before a paused apply", req.Method)
@@ -50,6 +51,7 @@ func TestSandboxProfileMustBeCreatedPaused(t *testing.T) {
 }
 
 func TestSandboxProfileActivationDenied(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -111,6 +113,7 @@ func TestSandboxProfileActivationDenied(t *testing.T) {
 }
 
 func TestSandboxSchedulingGuardrails(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name, savedTag      string
@@ -152,6 +155,7 @@ func TestSandboxSchedulingGuardrails(t *testing.T) {
 }
 
 func TestSandboxProfilePauseReview(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/sandbox-scheduling") {
@@ -178,6 +182,7 @@ func TestSandboxProfilePauseReview(t *testing.T) {
 	}
 }
 func TestSandboxProfileMissingEndpoint(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name, msg        string
@@ -224,6 +229,7 @@ func TestSandboxProfileMissingEndpoint(t *testing.T) {
 }
 
 func TestSandboxSchedulingMissingEndpoint(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name             string
@@ -267,6 +273,7 @@ func TestSandboxSchedulingMissingEndpoint(t *testing.T) {
 	}
 }
 func TestSandboxProfileRollback(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {

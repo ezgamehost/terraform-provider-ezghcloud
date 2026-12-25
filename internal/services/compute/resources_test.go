@@ -8,6 +8,7 @@ import (
 )
 
 func TestResourceSchemasValidate(t *testing.T) {
+	t.Parallel()
 	for _, factory := range Resources() {
 		r := factory()
 		var m resource.MetadataResponse
@@ -23,6 +24,7 @@ func TestResourceSchemasValidate(t *testing.T) {
 	}
 }
 func TestDataSourceSchemasValidate(t *testing.T) {
+	t.Parallel()
 	for _, factory := range DataSources() {
 		r := factory()
 		var s datasource.SchemaResponse

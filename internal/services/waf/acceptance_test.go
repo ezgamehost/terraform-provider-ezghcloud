@@ -291,6 +291,7 @@ resource "ezghcloud_waf" "web" {
 const loginLimit = `{ name = "login", action = "rateLimit", rate_limit = { limit = 100, window_seconds = 60 }, conditions = [{ type = "equals", target = "path", value = "/login" }] }`
 
 func TestAccWAFLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_waf.web"
 	data := `
@@ -358,6 +359,7 @@ resource "ezghcloud_waf" "web" {
 }
 
 func TestAccLoadBalancerWAF(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_load_balancer_waf.web"
 	config := func(waf string) string {
@@ -409,6 +411,7 @@ removed {
 var cdnCache = map[string]any{"enabled": true, "defaultTtlSeconds": float64(3600), "bypassCookies": []any{"wordpress_logged_in_"}}
 
 func TestAccCDNDistributionWAF(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_cdn_distribution_waf.web"
 	config := func(waf string) string {
@@ -465,6 +468,7 @@ resource "ezghcloud_cdn_distribution_waf" "web" {
 // The provider serves every WAF resource and data source, its endpoints description names waf
 // and lb, and endpoints.waf and endpoints.lb overrides are accepted.
 func TestWAFIsServed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	p := provider.New("test")()
 	var names []string

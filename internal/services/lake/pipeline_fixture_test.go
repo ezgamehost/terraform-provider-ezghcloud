@@ -36,8 +36,6 @@ func previewServer(t *testing.T, api *previewAPI) string {
 	api.keys = map[string]bool{}
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
-	t.Setenv("EZGHCLOUD_API_TOKEN", "fixture")
-	t.Setenv("EZGHCLOUD_ORGANIZATION_ID", org)
 	return fmt.Sprintf(`provider "ezghcloud" {
   endpoints = {lake = %[1]q, orgs = %[1]q, warehouse = %[1]q}
 }

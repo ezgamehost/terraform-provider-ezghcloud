@@ -18,6 +18,7 @@ func previewFactories(t *testing.T) map[string]func() (tfprotov6.ProviderServer,
 }
 
 func TestAccLakeTableWritePolicy(t *testing.T) {
+	t.Parallel()
 	f, base := setup(t)
 	f.writePolicy = object{"mode": "replaceDays", "dayColumn": "ts"}
 	makePolicy := func(policy string) string {
@@ -57,6 +58,7 @@ func TestAccLakeTableWritePolicy(t *testing.T) {
 }
 
 func TestAccLakeMergeTable(t *testing.T) {
+	t.Parallel()
 	f, base := setup(t)
 	f.writePolicy = object{"mode": "merge", "key": []any{"id"}}
 	cfg := strings.Replace(base, `{ name = "id", type = "long" }`, `{ name = "id", type = "long", required = true }`, 1)
@@ -69,6 +71,7 @@ func TestAccLakeMergeTable(t *testing.T) {
 }
 
 func TestAccLakePolicyLegacyAppend(t *testing.T) {
+	t.Parallel()
 	_, cfg := setup(t)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: previewFactories(t), Steps: []resource.TestStep{
 		{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(

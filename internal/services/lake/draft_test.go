@@ -138,6 +138,7 @@ func (f *draftFixture) draftRoute(w http.ResponseWriter, r *http.Request, raw []
 }
 
 func TestAccLakePipelineDraft(t *testing.T) {
+	t.Parallel()
 	f, base := newDraft(t)
 	file, raw := example(t, "daily-sales")
 	cfg := base + fmt.Sprintf(draftConfig, file, hash(raw))
@@ -183,6 +184,7 @@ func TestAccLakePipelineDraft(t *testing.T) {
 }
 
 func TestAccLakePipelineInline(t *testing.T) {
+	t.Parallel()
 	f, base := newDraft(t)
 	_, raw := example(t, "order-drops")
 	cfg := base + `resource "ezghcloud_lake_pipeline" "sales" {
@@ -276,6 +278,7 @@ func TestOpenTofuLakeDraftFences(t *testing.T) {
 }
 
 func TestAccLakePipelineSourceDrafts(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"customer-mirror", "order-topic"} {
 		t.Run(name, func(t *testing.T) {
 			f, base := newDraft(t)

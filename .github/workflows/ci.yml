@@ -1,4 +1,7 @@
 name: CI
+
+# One job: every check is a parallel step on one runner, sharing one Go cache that main keeps warm.
+# Release (release.yml) runs it too before it publishes.
 on:
   push:
     branches: [main]
@@ -9,36 +12,74 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # with no cache everything compiles from nothing
+    env:
+      TERRAFORM_VERSION: '1.17.1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+      # The build and test cache of the last main commit: unchanged packages neither compile nor
+      # test again.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-v1-${{ github.sha }}
+          restore-keys: go-v1-
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.17.1'
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
-      - name: Format
+      # Go reuses a test result only if the files the test read keep their mtime, which a checkout
+      # resets: derive it from the content instead.
+      - name: Content mtimes
         run: |
-          mapfile -d '' -t go_files < <(git ls-files -z '*.go')
-          test -z "$(gofmt -l "${go_files[@]}")"
-      - run: go vet ./...
-      - name: Release script validation
-        run: |
-          bash -n scripts/release.sh
-          bash scripts/test-release.sh
-      - name: Unit and Terraform lifecycle tests
-        env:
-          TF_ACC: '1'
-        run: go test -race -timeout 7m ./...
-      - name: Documentation drift
-        run: |
-          go tool tfplugindocs generate --provider-name ezghcloud
-          git diff --exit-code -- docs
-      - name: Cross compile
-        run: |
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build -o /tmp/provider-build .
-          done
+          git ls-files -sz | python3 -c '
+          import os, sys
+          for e in sys.stdin.buffer.read().split(b"\0")[:-1]:
+              meta, path = e.split(b"\t", 1)
+              t = int(meta.split()[1][:7], 16)
+              os.utime(path, (t, t), follow_symlinks=False)'
+      - parallel:
+          - name: Unit and Terraform lifecycle tests
+            env:
+              TF_ACC: '1'
+            # Go can't see which Terraform a cached test result came from, only PATH: give it a
+            # directory named after the version instead of setup-terraform's random one.
+            run: |
+              installed=$(dirname "$(command -v terraform)")
+              versioned=$HOME/terraform/$TERRAFORM_VERSION
+              install -D "$installed/terraform" "$versioned/terraform"
+              export PATH=${PATH//"$installed"/"$versioned"}
+              time go test -v -race -timeout 7m ./...
+          - name: Vet
+            run: nice go vet ./...
+          - name: Format, release script validation
+            run: |
+              mapfile -d '' -t go_files < <(git ls-files -z '*.go')
+              test -z "$(gofmt -l "${go_files[@]}")"
+              bash -n scripts/release.sh
+              bash scripts/test-release.sh
+          # In its own worktree: it writes docs/, and the other steps are reading this one.
+          - name: Documentation drift
+            run: |
+              git worktree add -q --detach "$RUNNER_TEMP/docs-drift"
+              cd "$RUNNER_TEMP/docs-drift"
+              nice go tool tfplugindocs generate --provider-name ezghcloud
+              git diff --exit-code -- docs
+          - name: Cross compile
+            run: |
+              for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+                GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 nice go build -o "$RUNNER_TEMP/provider-build" .
+              done
+      - run: du -sh ~/.cache/go-build ~/go/pkg/mod
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-v1-${{ github.sha }}
