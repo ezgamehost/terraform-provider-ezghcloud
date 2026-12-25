@@ -33,7 +33,8 @@ const (
 )
 
 // fakeAPI is backups-api as the provider sees it, with one vault and one plan at most. locked is a
-// vault holding a recovery point nobody can delete yet. failOp fails the next operation.
+// vault holding a recovery point nobody can delete yet. failOp fails the next operation;
+// unreachable refuses the next vault; busy is the operation the next DELETE of the vault names.
 type fakeAPI struct {
 	mu      sync.Mutex
 	objects map[string]map[string]any
@@ -41,6 +42,9 @@ type fakeAPI struct {
 	deletes int
 	locked  bool
 	failOp  bool
+
+	unreachable bool
+	busy        string
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -80,10 +84,16 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(p, "/operations/"):
 		if f.failOp {
 			f.failOp = false
-			answer(200, map[string]any{"status": "failed", "error": map[string]any{"code": "vault_unreachable", "message": "The bucket refused the key."}})
+			answer(200, map[string]any{"status": "failed", "error": map[string]any{"code": "internal_error", "message": "Something broke."}})
 			return
 		}
 		answer(200, map[string]any{"status": "succeeded"})
+	case r.Method == "POST" && p == prefix+"vaults" && f.unreachable:
+		f.unreachable = false
+		refuse(409, "vault_unreachable", "The bucket refused the key.")
+	case r.Method == "DELETE" && p == vault && f.busy != "":
+		answer(409, map[string]any{"error": map[string]any{"code": "operation_in_progress", "message": "The vault is still being created.", "operationId": f.busy}})
+		f.busy = ""
 	case r.Method == "POST" && p == prefix+"vaults":
 		v := map[string]any{"slug": vaultID, "resourceName": "ezgh:us-west-1:org_test:prj_test:" + vaultID, "name": body["name"], "tags": body["tags"], "kind": body["kind"], "status": "available", "s3": nil, "protection": nil}
 		if s, ok := body["s3"].(map[string]any); ok {
@@ -101,6 +111,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(200, f.objects[vault])
 	case r.Method == "POST" && p == prefix+"plans":
 		body["slug"], body["resourceName"], body["status"] = planID, "ezgh:us-west-1:org_test:prj_test:"+planID, "active"
+		body["refusedChildren"] = []any{map[string]string{"id": "vol_c", "type": "blockstore.volume", "parentId": "kcl_a", "code": "not_found", "message": "You may not back it up."}}
 		f.objects[plan] = body
 		answer(201, body)
 	case f.objects[p] == nil:
@@ -231,7 +242,7 @@ func TestAccS3Vault(t *testing.T) {
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: pb + strings.Replace(bucket("offsite", "acme", "AKIA1", "hunter1", "1"), "s3 = {", "minimum_retention_days = 3\n  s3 = {", 1), PlanOnly: true, ExpectError: regexp.MustCompile("Only a vault in EZGH Object Storage can be protected")},
 		{Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), Check: resource.ComposeAggregateTestCheckFunc(noSecret, resource.TestCheckNoResourceAttr(r, "s3.secret_access_key"),
-			f.last("POST "+prefix+"vaults", 1, `{"name":"offsite","kind":"s3","tags":{},"s3":{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"acme","prefix":"","pathStyle":false,"accessKeyId":"AKIA1","secretAccessKey":"hunter1"}}`))},
+			f.last("POST "+prefix+"vaults", 1, `{"name":"offsite","kind":"s3","tags":{},"s3":{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"acme","accessKeyId":"AKIA1","secretAccessKey":"hunter1"}}`))},
 		{Config: pb + bucket("renamed", "acme", "AKIA1", "hunter1", "1"), ConfigPlanChecks: action(plancheck.ResourceActionUpdate), Check: f.last("PATCH "+vault, 1, `{"name":"renamed"}`)},
 		{Config: pb + bucket("renamed", "acme", "AKIA1", "hunter2", "2"), ConfigPlanChecks: action(plancheck.ResourceActionUpdate),
 			Check: resource.ComposeAggregateTestCheckFunc(noSecret, f.last("PATCH "+vault, 2, `{"s3":{"accessKeyId":"AKIA1","secretAccessKey":"hunter2"}}`))},
@@ -244,14 +255,16 @@ func TestAccS3Vault(t *testing.T) {
 	}})
 }
 
-// A vault whose bucket can't be reached fails its create, says why, and stays known to Terraform.
+// A bucket that can't be reached creates nothing and says why. A vault that fails later stays known to
+// Terraform, and destroying it waits for the operation the API says it's busy with.
 func TestAccVaultCreateFails(t *testing.T) {
 	f, pb := start(t)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{PreConfig: func() { f.failOp = true }, Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), ExpectError: regexp.MustCompile("The bucket refused the key")},
-		{Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), Check: func(*terraform.State) error {
-			if f.deletes != 1 {
-				return fmt.Errorf("the failed vault was deleted %d times, want 1", f.deletes)
+		{PreConfig: func() { f.unreachable = true }, Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), ExpectError: regexp.MustCompile("The bucket refused the key")},
+		{PreConfig: func() { f.failOp = true }, Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), ExpectError: regexp.MustCompile("Something broke")},
+		{PreConfig: func() { f.busy = "op-1" }, Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), Check: func(*terraform.State) error {
+			if f.deletes != 1 || f.busy != "" {
+				return fmt.Errorf("the failed vault was deleted %d times, want 1; busy with %q", f.deletes, f.busy)
 			}
 			return nil
 		}},

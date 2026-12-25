@@ -2,6 +2,7 @@ package backups
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -10,9 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -35,8 +33,6 @@ type s3Model struct {
 	Endpoint               types.String `tfsdk:"endpoint"`
 	Region                 types.String `tfsdk:"region"`
 	Bucket                 types.String `tfsdk:"bucket"`
-	Prefix                 types.String `tfsdk:"prefix"`
-	PathStyle              types.Bool   `tfsdk:"path_style"`
 	AccessKeyID            types.String `tfsdk:"access_key_id"`
 	SecretAccessKey        types.String `tfsdk:"secret_access_key"`
 	SecretAccessKeyVersion types.Int64  `tfsdk:"secret_access_key_version"`
@@ -44,11 +40,8 @@ type s3Model struct {
 type vaultView struct {
 	Slug, ResourceName, Name, Status string
 	Tags                             map[string]string
-	S3                               *struct {
-		Endpoint, Region, Bucket, Prefix, AccessKeyID string
-		PathStyle                                     bool
-	}
-	Protection *struct{ MinimumRetentionDays int64 }
+	S3                               *struct{ Endpoint, Region, Bucket, AccessKeyID string }
+	Protection                       *struct{ MinimumRetentionDays int64 }
 }
 
 type vaultResource struct{ client *client.Client }
@@ -68,20 +61,16 @@ func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 		"resource_name":   computed("IAM resource name."),
 		"name":            schema.StringAttribute{Required: true, Description: "Vault name. Changes in place."},
 		"tags":            tagsAttribute(),
-		"s3": schema.SingleNestedAttribute{Optional: true, Description: "Your own bucket. Left out, the vault is in EZGH Object Storage. Adding or removing it replaces the vault.", Attributes: map[string]schema.Attribute{
-			"endpoint": required("The provider's endpoint, https://host, on port 443."),
-			"region":   required("The bucket's region, as the provider names it."),
-			"bucket":   required("The bucket."),
-			"prefix": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
-				Description: "Keep everything under this prefix. Changing it replaces the vault."},
-			"path_style": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
-				Description: "Address the bucket in the path, for providers that need it. Changing it replaces the vault."},
+		"s3": schema.SingleNestedAttribute{Optional: true, Description: "Your own bucket, tested before the vault is created: if the test fails, nothing is created. Left out, the vault is in EZGH Object Storage. Adding or removing it replaces the vault.", Attributes: map[string]schema.Attribute{
+			"endpoint":      required("The provider's endpoint, https://host, on port 443."),
+			"region":        required("The bucket's region, as the provider names it."),
+			"bucket":        required("The bucket."),
 			"access_key_id": schema.StringAttribute{Required: true, Description: "The access key ID. Changes in place, sending secret_access_key with it."},
 			"secret_access_key": schema.StringAttribute{Required: true, Sensitive: true, WriteOnly: true,
 				Description: "The secret access key. Never stored in the plan or state; needs Terraform 1.11 or later. To send a new one, change access_key_id or secret_access_key_version too."},
 			"secret_access_key_version": schema.Int64Attribute{Optional: true, Description: "Any number. Change it when secret_access_key changes, so Terraform sends the new one."},
 		}},
-		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it for this many days from its capture, 1 to 3650. It can be raised in place, never lowered or removed."},
+		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it for this many days from its capture, 1 to 3650. It can be raised in place, never lowered or removed, and can take up to a day to cover everything the vault holds."},
 		"status":                 schema.StringAttribute{Computed: true, Description: "creating, available, degraded, failed or deleting."},
 		"operation_id":           schema.StringAttribute{Computed: true, Description: "The operation that created the vault; unavailable on import.", PlanModifiers: keep},
 		"operation_timeout":      schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for creating or destroying the vault, for example 60m."},
@@ -180,8 +169,8 @@ func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 	if s := m.S3; s != nil {
 		body["kind"] = "s3"
-		body["s3"] = map[string]any{"endpoint": s.Endpoint.ValueString(), "region": s.Region.ValueString(), "bucket": s.Bucket.ValueString(), "prefix": s.Prefix.ValueString(),
-			"pathStyle": s.PathStyle.ValueBool(), "accessKeyId": s.AccessKeyID.ValueString(), "secretAccessKey": secretKey(ctx, req.Config, &resp.Diagnostics)}
+		body["s3"] = map[string]any{"endpoint": s.Endpoint.ValueString(), "region": s.Region.ValueString(), "bucket": s.Bucket.ValueString(),
+			"accessKeyId": s.AccessKeyID.ValueString(), "secretAccessKey": secretKey(ctx, req.Config, &resp.Diagnostics)}
 	}
 	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, &resp.Diagnostics)
 	defer cancel()
@@ -245,8 +234,8 @@ func (m *vaultModel) fromAPI(ctx context.Context, v vaultView, org string) {
 	}
 	m.S3 = nil
 	if s := v.S3; s != nil {
-		m.S3 = &s3Model{Endpoint: types.StringValue(s.Endpoint), Region: types.StringValue(s.Region), Bucket: types.StringValue(s.Bucket), Prefix: types.StringValue(s.Prefix),
-			PathStyle: types.BoolValue(s.PathStyle), AccessKeyID: types.StringValue(s.AccessKeyID), SecretAccessKeyVersion: version}
+		m.S3 = &s3Model{Endpoint: types.StringValue(s.Endpoint), Region: types.StringValue(s.Region), Bucket: types.StringValue(s.Bucket),
+			AccessKeyID: types.StringValue(s.AccessKeyID), SecretAccessKeyVersion: version}
 	}
 	m.MinimumRetentionDays = types.Int64Null()
 	if v.Protection != nil {
@@ -328,6 +317,16 @@ func (r *vaultResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
 }
 
+// busyWith is the unfinished operation that a refusal names, or "".
+func busyWith(err error) string {
+	var e *client.Error
+	var id string
+	if errors.As(err, &e) && e.Code == "operation_in_progress" {
+		_ = json.Unmarshal(e.Details["operationId"], &id)
+	}
+	return id
+}
+
 // Delete leaves the vault in state unless the API says it's gone: every error keeps it there.
 func (r *vaultResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var m vaultModel
@@ -341,6 +340,14 @@ func (r *vaultResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 		return
 	}
 	out, err := r.client.Do(ctx, service, "DELETE", r.path(m), nil)
+	// The vault is still being created or deleted, by an apply that stopped waiting: wait, then ask again.
+	for tries := 0; tries < 3 && busyWith(err) != ""; tries++ {
+		if waitErr := r.client.Wait(ctx, service, client.OrgPath(r.client.OrganizationID, "operations", busyWith(err))); ctx.Err() != nil {
+			err = waitErr
+			break
+		}
+		out, err = r.client.Do(ctx, service, "DELETE", r.path(m), nil)
+	}
 	if err == nil {
 		err = waitResponse(ctx, r.client, out)
 	}

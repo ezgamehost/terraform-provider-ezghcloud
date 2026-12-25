@@ -14,7 +14,6 @@ resource "ezghcloud_backups_vault" "offsite" {
     endpoint                  = "https://s3.us-east-1.amazonaws.com"
     region                    = "us-east-1"
     bucket                    = "example-backups"
-    prefix                    = "ezgh"
     access_key_id             = var.backups_access_key_id
     secret_access_key         = var.backups_secret_access_key
     secret_access_key_version = 1

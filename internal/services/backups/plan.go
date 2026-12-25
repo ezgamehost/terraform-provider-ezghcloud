@@ -2,6 +2,7 @@ package backups
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -67,6 +68,8 @@ type planView struct {
 	Retention   retentionView
 	Continuous  *struct{ WindowDays int64 }
 	RestoreTest *scheduleView
+	// RefusedChildren are what the plan's resources depend on and it may not back up.
+	RefusedChildren []struct{ ID, Type, ParentID, Code, Message string }
 }
 
 type planResource struct{ client *client.Client }
@@ -83,7 +86,7 @@ func (*planResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	kept := func(d string) schema.Int64Attribute {
 		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(0), Description: d}
 	}
-	resp.Schema = schema.Schema{Description: "Backs up resources on a schedule into a vault. Give resource_ids, or resource_types to take every resource of those types in the project, now and later. Destroying it cancels its running backups; its recovery points stay until they expire.", Attributes: map[string]schema.Attribute{
+	resp.Schema = schema.Schema{Description: "Backs up resources on a schedule into a vault. Give resource_ids, or resource_types to take every resource of those types in the project, now and later. What those resources depend on, such as the volumes of a cluster, is backed up with them. Destroying it cancels its running backups; its recovery points stay until they expire.", Attributes: map[string]schema.Attribute{
 		"id":              computed("Plan ID (bkp_)."),
 		"organization_id": computed("Organization managed by the configured provider."),
 		"project_id":      schema.StringAttribute{Required: true, Description: "Project identifier. Changing it replaces the plan.", PlanModifiers: replace},
@@ -202,7 +205,21 @@ func (r *planResource) Create(ctx context.Context, req resource.CreateRequest, r
 		apiError(&resp.Diagnostics, requestFailed, err)
 		return
 	}
+	warnRefused(&resp.Diagnostics, out)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+// warnRefused says what a saved plan's recovery points will be missing.
+func warnRefused(d *diag.Diagnostics, out *client.Response) {
+	var v planView
+	if out.Decode(&v) != nil || len(v.RefusedChildren) == 0 {
+		return
+	}
+	detail := "The recovery points that need them are incomplete until you may back them up and save the plan's selection again."
+	for _, c := range v.RefusedChildren {
+		detail += fmt.Sprintf("\n%s (%s), which %s depends on: %s (%s)", c.ID, c.Type, c.ParentID, c.Message, c.Code)
+	}
+	d.AddWarning("Plan "+v.Slug+" doesn't back up everything its resources depend on", detail)
 }
 
 func (m *planModel) decode(ctx context.Context, out *client.Response, org string) error {
@@ -293,6 +310,7 @@ func (r *planResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		apiError(&resp.Diagnostics, requestFailed, err)
 		return
 	}
+	warnRefused(&resp.Diagnostics, out)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
