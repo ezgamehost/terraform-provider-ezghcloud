@@ -11,7 +11,7 @@ resource "ezghcloud_backups_vault" "offsite" {
   project_id = ezghcloud_project.example.id
   name       = "offsite"
   s3 = {
-    endpoint                  = "https://s3.us-east-1.amazonaws.com"
+    endpoint                  = "https://s3.example.com"
     region                    = "us-east-1"
     bucket                    = "example-backups"
     access_key_id             = var.backups_access_key_id
