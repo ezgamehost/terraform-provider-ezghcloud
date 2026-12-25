@@ -125,7 +125,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET":
 		answer(200, f.objects[p])
 	case p == plan && f.expires && body["expireRecoveryPoints"] != true && r.URL.RawQuery != "expireRecoveryPoints=true":
-		answer(409, map[string]any{"error": map[string]any{"code": "recovery_points_expire", "message": "Send expireRecoveryPoints: true to go on", "recoveryPoints": 12, "firstExpiresAt": "2027-01-01T00:00:00.000Z"}})
+		answer(409, map[string]any{"error": map[string]any{"code": "recovery_points_expire", "message": "This makes 12 recovery points expire sooner, the first on 2027-01-03. Confirm to go on.", "recoveryPoints": 12, "firstExpiresAt": "2027-01-01T00:00:00.000Z"}})
 	case r.Method == "PATCH":
 		change()
 		if f.lose {
@@ -320,7 +320,7 @@ func TestAccPlanExpiresRecoveryPoints(t *testing.T) {
 	config := func(days, more string) string {
 		return pb + planConfig(vaultID, "resource_ids = [\"vol_a\"]\nschedule = { cron = \"0 3 * * *\" }\nretention = { days = "+days+" }\n"+more)
 	}
-	refused := regexp.MustCompile(`(?s)12 of the plan's recovery points would expire sooner.*expire_recovery_points\s+=\s+true`)
+	refused := regexp.MustCompile(`(?s)This makes 12 recovery\s+points\s+expire\s+sooner.*expire_recovery_points\s+=\s+true`)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: config("7", "")},
 		{PreConfig: func() { f.expires = true }, Config: config("3", ""), ExpectError: refused},

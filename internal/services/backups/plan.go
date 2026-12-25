@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -109,7 +110,7 @@ func (*planResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 		}},
 		"continuous_window_days": schema.Int64Attribute{Optional: true, Description: "Back up continuously too, to restore any time in the last 1 to 35 days, for resources whose type supports it."},
 		"restore_test":           schema.SingleNestedAttribute{Optional: true, Description: "When to test a restore: the newest backup is restored into a temporary resource, which is then deleted.", Attributes: schedule},
-		"expire_recovery_points": schema.BoolAttribute{Optional: true, Description: "Allows a change, or destroying the plan, to make recovery points expire sooner. They stay for at least 7 days. Without it, a shorter retention or window, a resource taken out, and destroying a plan that has a good recovery point are refused, with how many it's about. Apply it before destroying."},
+		"expire_recovery_points": schema.BoolAttribute{Optional: true, Description: "Allows a change, or destroying the plan, to make recovery points expire sooner. They stay for at least 7 days. Without it, a shorter retention or window, continuous backups turned off, a resource taken out, and destroying a plan that has a good recovery point are refused, with how many it's about. Apply it before destroying."},
 		"status":                 schema.StringAttribute{Computed: true, Description: "active or paused. Terraform never pauses or resumes a plan."},
 	}}
 }
@@ -332,7 +333,7 @@ func planError(d *diag.Diagnostics, err error) {
 	var e *client.Error
 	if errors.As(err, &e) && e.Code == "recovery_points_expire" {
 		d.AddAttributeError(path.Root("expire_recovery_points"), "Recovery points would expire sooner",
-			fmt.Sprintf("%s of the plan's recovery points would expire sooner, the first at %s. Nothing was changed. To go on, set expire_recovery_points = true, and apply it before destroying the plan.", e.Details["recoveryPoints"], e.Details["firstExpiresAt"]))
+			strings.TrimSuffix(e.Message, " Confirm to go on.")+" Nothing was changed. To go on, set expire_recovery_points = true, and apply it before destroying the plan.")
 		return
 	}
 	apiError(d, requestFailed, err)

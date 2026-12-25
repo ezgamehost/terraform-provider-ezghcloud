@@ -66,7 +66,7 @@ func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			"endpoint":      required("The provider's endpoint, https://host, on port 443."),
 			"region":        required("The bucket's region, as the provider names it."),
 			"bucket":        required("The bucket."),
-			"access_key_id": schema.StringAttribute{Required: true, Description: "The access key ID. Changes in place, sending secret_access_key with it."},
+			"access_key_id": schema.StringAttribute{Required: true, Description: "The access key ID. Changes in place, sending secret_access_key with it. After a destroy, keep the key valid until the vault's objects are gone from your bucket."},
 			"secret_access_key": schema.StringAttribute{Required: true, Sensitive: true, WriteOnly: true,
 				Description: "The secret access key. Never stored in the plan or state; needs Terraform 1.11 or later. To send a new one, change access_key_id or secret_access_key_version too."},
 			"secret_access_key_version": schema.Int64Attribute{Optional: true, Description: "Any number. Change it when secret_access_key changes, so Terraform sends the new one."},
