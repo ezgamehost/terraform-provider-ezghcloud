@@ -32,7 +32,7 @@ const (
 	plan    = prefix + "plans/" + planID
 )
 
-// fakeAPI is backups-api as the provider sees it, with one vault and one plan at most. locked is a
+// fakeAPI is the Backups API as the provider sees it, with one vault and one plan at most. locked is a
 // vault holding a recovery point nobody can delete yet. failOp fails the next operation;
 // unreachable refuses the next vault; busy is the operation the next DELETE of the vault names.
 type fakeAPI struct {

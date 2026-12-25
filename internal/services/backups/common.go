@@ -32,9 +32,8 @@ import (
 
 const service = "backups"
 
-// Preview is whether Backups resources are served: only with EZGHCLOUD_PREVIEW_BACKUPS=1 (the tests
-// set it) until EZGH Backups launches, so releases and their Registry docs leave them out. At launch,
-// drop it, add the service to the provider's endpoints description and run make docs.
+// Preview is whether Backups resources are served: only with EZGHCLOUD_PREVIEW_BACKUPS=1, so releases
+// and their Registry docs leave them out.
 func Preview() bool { return os.Getenv("EZGHCLOUD_PREVIEW_BACKUPS") == "1" }
 
 func Resources() []func() resource.Resource {
@@ -172,7 +171,7 @@ func configure(data any, d *diag.Diagnostics, c **client.Client) {
 	*c = v
 }
 
-// apiError adds backups-api's own message and extras (the resources it refused); an access denial
+// apiError adds the API's own message and extras (the resources it refused); an access denial
 // keeps the provider's rule of naming only the permission.
 func apiError(d *diag.Diagnostics, summary string, err error) {
 	detail := err.Error()
