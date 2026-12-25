@@ -48,6 +48,8 @@ jobs:
           - name: Unit and Terraform lifecycle tests
             env:
               TF_ACC: '1'
+              # Every step starts terraform about ten times: spend less of that on collecting garbage.
+              GOGC: '800'
             # Go can't see which Terraform a cached test result came from, only PATH: give it a
             # directory named after the version instead of setup-terraform's random one.
             run: |
@@ -55,7 +57,7 @@ jobs:
               versioned=$HOME/terraform/$TERRAFORM_VERSION
               install -D "$installed/terraform" "$versioned/terraform"
               export PATH=${PATH//"$installed"/"$versioned"}
-              time go test -v -race -timeout 7m ./...
+              time go test -race -timeout 7m ./...
           - name: Vet
             run: nice go vet ./...
           - name: Format, release script validation
@@ -76,8 +78,8 @@ jobs:
               for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
                 GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 nice go build -o "$RUNNER_TEMP/provider-build" .
               done
-      - run: du -sh ~/.cache/go-build ~/go/pkg/mod
       - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: |
             ~/.cache/go-build
