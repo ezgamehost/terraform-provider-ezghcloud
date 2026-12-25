@@ -1,4 +1,4 @@
-# In EZGH Object Storage, protected: nobody can delete a recovery point for 30 days from its capture.
+# In EZGH Object Storage, protected: nobody can delete a recovery point until 30 days after its backup finished.
 resource "ezghcloud_backups_vault" "example" {
   project_id             = ezghcloud_project.example.id
   name                   = "main"

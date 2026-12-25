@@ -1,6 +1,6 @@
 # Backups lifecycle
 
-The schemas were checked against backups-stack's OpenAPI at `cfb8477` on 2026-12-24, with a fake
+The schemas were checked against backups-stack's OpenAPI at `e82dca8` on 2026-12-24, with a fake
 server. They haven't run against the live API. They are served only with `EZGHCLOUD_PREVIEW_BACKUPS=1`.
 Terraform IDs are the slug (`bkv_`, `bkp_`); import takes `organization_id/project_id/<ID>`.
 

@@ -70,7 +70,7 @@ func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Description: "The secret access key. Never stored in the plan or state; needs Terraform 1.11 or later. To send a new one, change access_key_id or secret_access_key_version too."},
 			"secret_access_key_version": schema.Int64Attribute{Optional: true, Description: "Any number. Change it when secret_access_key changes, so Terraform sends the new one."},
 		}},
-		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it for this many days from its capture, 1 to 3650. It can be raised in place, never lowered or removed, and can take up to a day to cover everything the vault holds."},
+		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it until this many days after its backup finished, 1 to 3650, and the project can't be deleted while the vault holds one still inside that window. It can be raised in place, never lowered or removed, and can take up to a day to cover everything the vault holds."},
 		"status":                 schema.StringAttribute{Computed: true, Description: "creating, available, degraded, failed or deleting."},
 		"operation_id":           schema.StringAttribute{Computed: true, Description: "The operation that created the vault; unavailable on import.", PlanModifiers: keep},
 		"operation_timeout":      schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for creating or destroying the vault, for example 60m."},
@@ -117,7 +117,7 @@ func (*vaultResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanReq
 	warn := func() {
 		if !state.MinimumRetentionDays.IsNull() {
 			resp.Diagnostics.AddWarning("Vault "+state.ID.ValueString()+" is protected",
-				fmt.Sprintf("Destroying it fails while it holds a recovery point captured in the last %d days. Plans destroyed with it are destroyed first, so backups stop.", state.MinimumRetentionDays.ValueInt64()))
+				fmt.Sprintf("Destroying it fails while it holds a recovery point whose backup finished in the last %d days. Plans destroyed with it are destroyed first, so backups stop.", state.MinimumRetentionDays.ValueInt64()))
 		}
 	}
 	if req.Plan.Raw.IsNull() {
