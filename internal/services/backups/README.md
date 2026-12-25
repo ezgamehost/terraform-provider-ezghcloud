@@ -1,6 +1,6 @@
 # Backups lifecycle
 
-The schemas were checked against backups-stack's OpenAPI at `43af5c6` on 2026-12-24, with a fake
+The schemas were checked against backups-stack's OpenAPI at `6561433` on 2026-12-24, with a fake
 server. They haven't run against the live API. They are served only with `EZGHCLOUD_PREVIEW_BACKUPS=1`.
 Terraform IDs are the slug (`bkv_`, `bkp_`); import takes `organization_id/project_id/<ID>`.
 
@@ -18,5 +18,6 @@ Recovery points and restores are actions, so there is no resource for them: use 
 | Creating or changing a vault or a plan | Waits 130 s for an answer, because the API may take 120. A lost answer is sent again with the same `Idempotency-Key`; a change still unanswered is read back, and fails only if it isn't there. A new secret access key without a new `access_key_id` can't be read back, so it fails and the next apply sends it again |
 | Plan `project_id`, `vault_id` | Replace the plan; its recovery points stay in the old vault |
 | Plan other settings | One `PATCH` with what changed. Lowering `retention` warns at plan: existing recovery points expire sooner |
+| Plan `expire_recovery_points` | Sent with a change and with the destroy. Without it the API refuses either with `recovery_points_expire` when recovery points would expire sooner, which includes destroying any plan with a good recovery point; nothing changes, and the plan stays in state |
 | Plan `refusedChildren` | A warning when the plan is created or changed; not an attribute |
 | Plan `status` | Read only. Terraform never pauses or resumes a plan |

@@ -46,6 +46,7 @@ type fakeAPI struct {
 	unreachable bool
 	busy        string
 	query       string // the last DELETE of the vault's
+	expires     bool   // a plan's change or deletion needs expireRecoveryPoints
 	lose        bool   // every PATCH is carried out, and its answer lost
 }
 
@@ -123,6 +124,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(404, "not_found", "Not found")
 	case r.Method == "GET":
 		answer(200, f.objects[p])
+	case p == plan && f.expires && body["expireRecoveryPoints"] != true && r.URL.RawQuery != "expireRecoveryPoints=true":
+		answer(409, map[string]any{"error": map[string]any{"code": "recovery_points_expire", "message": "Send expireRecoveryPoints: true to go on", "recoveryPoints": 12, "firstExpiresAt": "2027-01-01T00:00:00.000Z"}})
 	case r.Method == "PATCH":
 		change()
 		if f.lose {
@@ -308,6 +311,21 @@ func TestAccChangesWithoutAnAnswer(t *testing.T) {
 		{Config: config("main", "7")},
 		{PreConfig: func() { f.lose = true }, Config: config("renamed", "14"), Check: resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr("ezghcloud_backups_vault.main", "name", "renamed"), resource.TestCheckResourceAttr("ezghcloud_backups_plan.nightly", "retention.days", "14"))},
+	}})
+}
+
+// A change that makes recovery points expire sooner, and a destroy, need expire_recovery_points.
+func TestAccPlanExpiresRecoveryPoints(t *testing.T) {
+	f, pb := start(t)
+	config := func(days, more string) string {
+		return pb + planConfig(vaultID, "resource_ids = [\"vol_a\"]\nschedule = { cron = \"0 3 * * *\" }\nretention = { days = "+days+" }\n"+more)
+	}
+	refused := regexp.MustCompile(`(?s)12 of the plan's recovery points would expire sooner.*expire_recovery_points\s+=\s+true`)
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: config("7", "")},
+		{PreConfig: func() { f.expires = true }, Config: config("3", ""), ExpectError: refused},
+		{Config: config("7", ""), Destroy: true, ExpectError: refused},
+		{Config: config("3", "expire_recovery_points = true"), Check: f.last("PATCH "+plan, 2, `{"retention":{"days":3,"weeks":0,"months":0,"years":0},"expireRecoveryPoints":true}`)},
 	}})
 }
 

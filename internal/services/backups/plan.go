@@ -2,7 +2,9 @@ package backups
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -31,6 +33,7 @@ type planModel struct {
 	Retention            *retentionModel `tfsdk:"retention"`
 	ContinuousWindowDays types.Int64     `tfsdk:"continuous_window_days"`
 	RestoreTest          *scheduleModel  `tfsdk:"restore_test"`
+	ExpireRecoveryPoints types.Bool      `tfsdk:"expire_recovery_points"`
 	Status               types.String    `tfsdk:"status"`
 }
 type scheduleModel struct {
@@ -86,7 +89,7 @@ func (*planResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	kept := func(d string) schema.Int64Attribute {
 		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(0), Description: d}
 	}
-	resp.Schema = schema.Schema{Description: "Backs up resources on a schedule into a vault. Give resource_ids, or resource_types to take every resource of those types in the project, now and later. What those resources depend on, such as the volumes of a cluster, is backed up with them. Destroying it cancels its running backups; its recovery points stay until they expire.", Attributes: map[string]schema.Attribute{
+	resp.Schema = schema.Schema{Description: "Backs up resources on a schedule into a vault. Give resource_ids, or resource_types to take every resource of those types in the project, now and later. What those resources depend on, such as the volumes of a cluster, is backed up with them. Destroying it cancels its running backups; its recovery points stay until they expire, and expire_recovery_points lets go of those it kept beyond that.", Attributes: map[string]schema.Attribute{
 		"id":              computed("Plan ID (bkp_)."),
 		"organization_id": computed("Organization managed by the configured provider."),
 		"project_id":      schema.StringAttribute{Required: true, Description: "Project identifier. Changing it replaces the plan.", PlanModifiers: replace},
@@ -106,6 +109,7 @@ func (*planResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 		}},
 		"continuous_window_days": schema.Int64Attribute{Optional: true, Description: "Back up continuously too, to restore any time in the last 1 to 35 days, for resources whose type supports it."},
 		"restore_test":           schema.SingleNestedAttribute{Optional: true, Description: "When to test a restore: the newest backup is restored into a temporary resource, which is then deleted.", Attributes: schedule},
+		"expire_recovery_points": schema.BoolAttribute{Optional: true, Description: "Allows a change, or destroying the plan, to make recovery points expire sooner. They stay for at least 7 days. Without it, a shorter retention or window, a resource taken out, and destroying a plan that has a good recovery point are refused, with how many it's about. Apply it before destroying."},
 		"status":                 schema.StringAttribute{Computed: true, Description: "active or paused. Terraform never pauses or resumes a plan."},
 	}}
 }
@@ -140,7 +144,7 @@ func (*planResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, at, &to)...)
 		resp.Diagnostics.Append(req.State.GetAttribute(ctx, at, &from)...)
 		if known(to) && to.ValueInt64() < from.ValueInt64() {
-			resp.Diagnostics.AddAttributeWarning(at, "Backups kept for less time", "The new retention applies to the plan's existing recovery points too: those past it are deleted.")
+			resp.Diagnostics.AddAttributeWarning(at, "Backups kept for less time", "The new retention applies to the plan's existing recovery points too: those past it stay for 7 more days. Needs expire_recovery_points = true when there are any.")
 			return
 		}
 	}
@@ -301,14 +305,18 @@ func (r *planResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 		return
 	}
-	out, err := write(ctx, r.client.WithTimeout(slowTimeout), "PATCH", r.path(m), body)
+	sent := maps.Clone(body)
+	if m.ExpireRecoveryPoints.ValueBool() {
+		sent["expireRecoveryPoints"] = true
+	}
+	out, err := write(ctx, r.client.WithTimeout(slowTimeout), "PATCH", r.path(m), sent)
 	if unanswered(err) {
 		if now, readErr := r.client.Do(ctx, service, "GET", r.path(m), nil); readErr == nil && m.applied(ctx, now, r.client.OrganizationID, body) {
 			out, err = now, nil
 		}
 	}
 	if err != nil {
-		apiError(&resp.Diagnostics, requestFailed, err)
+		planError(&resp.Diagnostics, err)
 		return
 	}
 	if err = m.decode(ctx, out, r.client.OrganizationID); err != nil {
@@ -317,6 +325,17 @@ func (r *planResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	warnRefused(&resp.Diagnostics, out)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+// planError says which attribute allows a change that the API refuses for the recovery points it lets go.
+func planError(d *diag.Diagnostics, err error) {
+	var e *client.Error
+	if errors.As(err, &e) && e.Code == "recovery_points_expire" {
+		d.AddAttributeError(path.Root("expire_recovery_points"), "Recovery points would expire sooner",
+			fmt.Sprintf("%s of the plan's recovery points would expire sooner, the first at %s. Nothing was changed. To go on, set expire_recovery_points = true, and apply it before destroying the plan.", e.Details["recoveryPoints"], e.Details["firstExpiresAt"]))
+		return
+	}
+	apiError(d, requestFailed, err)
 }
 
 // applied is whether the plan read back after a change whose answer was lost has all of body's fields.
@@ -339,9 +358,13 @@ func (r *planResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
 		return
 	}
-	if _, err := write(ctx, r.client, "DELETE", r.path(m), nil); err != nil {
+	target := r.path(m)
+	if m.ExpireRecoveryPoints.ValueBool() {
+		target += "?expireRecoveryPoints=true"
+	}
+	if _, err := write(ctx, r.client, "DELETE", target, nil); err != nil {
 		if missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); !missing {
-			apiError(&resp.Diagnostics, requestFailed, e)
+			planError(&resp.Diagnostics, e)
 		}
 	}
 }
