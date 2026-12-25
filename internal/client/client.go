@@ -19,7 +19,7 @@ import (
 )
 
 var DefaultEndpoints = map[string]string{
-	"lake": "https://lake.ezghcloud.com",
+	"lake": "https://lake.ezghcloud.com", "backups": "https://backups.ezghcloud.com",
 	"orgs": "https://orgs.ezghcloud.com", "compute": "https://compute-api.ezghcloud.com",
 	"network": "https://network-api.ezghcloud.com", "firewall": "https://firewall-api.ezghcloud.com",
 	"blockstore": "https://blockstore-api.ezghcloud.com", "images": "https://images-api.ezghcloud.com",

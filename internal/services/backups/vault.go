@@ -1,0 +1,361 @@
+package backups
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+type vaultModel struct {
+	ID                   types.String `tfsdk:"id"`
+	OrganizationID       types.String `tfsdk:"organization_id"`
+	ProjectID            types.String `tfsdk:"project_id"`
+	ResourceName         types.String `tfsdk:"resource_name"`
+	Name                 types.String `tfsdk:"name"`
+	Tags                 types.Map    `tfsdk:"tags"`
+	S3                   *s3Model     `tfsdk:"s3"`
+	MinimumRetentionDays types.Int64  `tfsdk:"minimum_retention_days"`
+	Status               types.String `tfsdk:"status"`
+	OperationID          types.String `tfsdk:"operation_id"`
+	OperationTimeout     types.String `tfsdk:"operation_timeout"`
+}
+type s3Model struct {
+	Endpoint               types.String `tfsdk:"endpoint"`
+	Region                 types.String `tfsdk:"region"`
+	Bucket                 types.String `tfsdk:"bucket"`
+	Prefix                 types.String `tfsdk:"prefix"`
+	PathStyle              types.Bool   `tfsdk:"path_style"`
+	AccessKeyID            types.String `tfsdk:"access_key_id"`
+	SecretAccessKey        types.String `tfsdk:"secret_access_key"`
+	SecretAccessKeyVersion types.Int64  `tfsdk:"secret_access_key_version"`
+}
+type vaultView struct {
+	Slug, ResourceName, Name, Status string
+	Tags                             map[string]string
+	S3                               *struct {
+		Endpoint, Region, Bucket, Prefix, AccessKeyID string
+		PathStyle                                     bool
+	}
+	Protection *struct{ MinimumRetentionDays int64 }
+}
+
+type vaultResource struct{ client *client.Client }
+
+func (*vaultResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_backups_vault"
+}
+
+func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	required := func(d string) schema.StringAttribute {
+		return schema.StringAttribute{Required: true, Description: d + " Changing it replaces the vault.", PlanModifiers: replace}
+	}
+	resp.Schema = schema.Schema{Description: "Where backups are stored: EZGH Object Storage, or a bucket of your own with any S3-compatible provider (s3). Destroying it deletes every recovery point in it, and is refused while a plan stores backups in it or while its protection still keeps a recovery point.", Attributes: map[string]schema.Attribute{
+		"id":              computed("Vault ID (bkv_)."),
+		"organization_id": computed("Organization managed by the configured provider."),
+		"project_id":      required("Project identifier."),
+		"resource_name":   computed("IAM resource name."),
+		"name":            schema.StringAttribute{Required: true, Description: "Vault name. Changes in place."},
+		"tags":            tagsAttribute(),
+		"s3": schema.SingleNestedAttribute{Optional: true, Description: "Your own bucket. Left out, the vault is in EZGH Object Storage. Adding or removing it replaces the vault.", Attributes: map[string]schema.Attribute{
+			"endpoint": required("The provider's endpoint, https://host, on port 443."),
+			"region":   required("The bucket's region, as the provider names it."),
+			"bucket":   required("The bucket."),
+			"prefix": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), PlanModifiers: replace,
+				Description: "Keep everything under this prefix. Changing it replaces the vault."},
+			"path_style": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
+				Description: "Address the bucket in the path, for providers that need it. Changing it replaces the vault."},
+			"access_key_id": schema.StringAttribute{Required: true, Description: "The access key ID. Changes in place, sending secret_access_key with it."},
+			"secret_access_key": schema.StringAttribute{Required: true, Sensitive: true, WriteOnly: true,
+				Description: "The secret access key. Never stored in the plan or state; needs Terraform 1.11 or later. To send a new one, change access_key_id or secret_access_key_version too."},
+			"secret_access_key_version": schema.Int64Attribute{Optional: true, Description: "Any number. Change it when secret_access_key changes, so Terraform sends the new one."},
+		}},
+		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it for this many days from its capture, 1 to 3650. It can be raised in place, never lowered or removed."},
+		"status":                 schema.StringAttribute{Computed: true, Description: "creating, available, degraded, failed or deleting."},
+		"operation_id":           schema.StringAttribute{Computed: true, Description: "The operation that created the vault; unavailable on import.", PlanModifiers: keep},
+		"operation_timeout":      schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for creating or destroying the vault, for example 60m."},
+	}}
+}
+func (r *vaultResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	configure(req.ProviderData, &resp.Diagnostics, &r.client)
+}
+
+func (*vaultResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var days types.Int64
+	var s3 types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("minimum_retention_days"), &days)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("s3"), &s3)...)
+	if !known(days) {
+		return
+	}
+	if known(s3) {
+		resp.Diagnostics.AddAttributeError(path.Root("minimum_retention_days"), "Only a vault in EZGH Object Storage can be protected", "Remove minimum_retention_days, or remove s3.")
+	}
+	if days.ValueInt64() < 1 || days.ValueInt64() > 3650 {
+		resp.Diagnostics.AddAttributeError(path.Root("minimum_retention_days"), "Invalid minimum_retention_days", "Use 1 to 3650 days.")
+	}
+}
+
+// checkProtection refuses lowering or removing a protected vault's minimum retention.
+func checkProtection(d *diag.Diagnostics, id string, from, to types.Int64) {
+	if from.IsNull() || to.IsUnknown() || to.ValueInt64() >= from.ValueInt64() {
+		return
+	}
+	d.AddAttributeError(path.Root("minimum_retention_days"), "A vault's protection can't be shortened or removed",
+		fmt.Sprintf("Vault %s keeps every recovery point for at least %d days. Set minimum_retention_days to %d or more.", id, from.ValueInt64(), from.ValueInt64()))
+}
+
+func (*vaultResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() {
+		return
+	}
+	var state vaultModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	warn := func() {
+		if !state.MinimumRetentionDays.IsNull() {
+			resp.Diagnostics.AddWarning("Vault "+state.ID.ValueString()+" is protected",
+				fmt.Sprintf("Destroying it fails while it holds a recovery point captured in the last %d days. Plans destroyed with it are destroyed first, so backups stop.", state.MinimumRetentionDays.ValueInt64()))
+		}
+	}
+	if req.Plan.Raw.IsNull() {
+		warn()
+		return
+	}
+	var days types.Int64
+	var s3 types.Object
+	var project types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("minimum_retention_days"), &days)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("s3"), &s3)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("project_id"), &project)...)
+	moved := s3.IsNull() != (state.S3 == nil)
+	if moved {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("s3"))
+	}
+	if moved || !project.Equal(state.ProjectID) {
+		warn() // a new vault: its protection is its own
+		return
+	}
+	checkProtection(&resp.Diagnostics, state.ID.ValueString(), state.MinimumRetentionDays, days)
+}
+
+func (r *vaultResource) path(m vaultModel, extra ...string) string {
+	return client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "vaults", append([]string{m.ID.ValueString()}, extra...)...)
+}
+
+// secretKey reads the write-only secret access key, which only the configuration has.
+func secretKey(ctx context.Context, config tfsdk.Config, d *diag.Diagnostics) string {
+	var secret types.String
+	d.Append(config.GetAttribute(ctx, path.Root("s3").AtName("secret_access_key"), &secret)...)
+	if secret.ValueString() == "" {
+		d.AddAttributeError(path.Root("s3").AtName("secret_access_key"), "Missing secret access key", "secret_access_key is empty.")
+	}
+	return secret.ValueString()
+}
+
+func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var m vaultModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
+		return
+	}
+	tags, d := stringMap(ctx, m.Tags)
+	resp.Diagnostics.Append(d...)
+	body := map[string]any{"name": m.Name.ValueString(), "kind": "ezgh", "tags": tags}
+	if !m.MinimumRetentionDays.IsNull() {
+		body["minimumRetentionDays"] = m.MinimumRetentionDays.ValueInt64()
+	}
+	if s := m.S3; s != nil {
+		body["kind"] = "s3"
+		body["s3"] = map[string]any{"endpoint": s.Endpoint.ValueString(), "region": s.Region.ValueString(), "bucket": s.Bucket.ValueString(), "prefix": s.Prefix.ValueString(),
+			"pathStyle": s.PathStyle.ValueBool(), "accessKeyId": s.AccessKeyID.ValueString(), "secretAccessKey": secretKey(ctx, req.Config, &resp.Diagnostics)}
+	}
+	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, &resp.Diagnostics)
+	defer cancel()
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	out, err := r.client.Do(ctx, service, "POST", client.ProjectPath(r.client.OrganizationID, m.ProjectID.ValueString(), "vaults"), body)
+	if err != nil {
+		apiError(&resp.Diagnostics, requestFailed, err)
+		return
+	}
+	id, err := operationResourceID(out.Body)
+	if err != nil {
+		apiError(&resp.Diagnostics, requestFailed, err)
+		return
+	}
+	m.ID, m.OrganizationID = types.StringValue(id), types.StringValue(r.client.OrganizationID)
+	m.Status, m.OperationID = types.StringValue("creating"), operationID(out)
+	resp.Diagnostics.Append(setKnown(ctx, &resp.State, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if err = waitResponse(ctx, r.client, out); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			resp.Diagnostics.AddWarning("Vault still being created", fmt.Sprintf("Vault %s was still being created when the wait ended. The next refresh or apply waits for operation %s.", id, m.OperationID.ValueString()))
+			return
+		}
+		apiError(&resp.Diagnostics, "Vault "+id+" wasn't created", err)
+		return
+	}
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+}
+
+func (r *vaultResource) read(ctx context.Context, m *vaultModel) error {
+	out, err := r.client.Do(ctx, service, "GET", r.path(*m), nil)
+	if err != nil {
+		return err
+	}
+	var v vaultView
+	if err = out.Decode(&v); err != nil {
+		return err
+	}
+	m.fromAPI(ctx, v, r.client.OrganizationID)
+	return nil
+}
+func (r *vaultResource) refresh(ctx context.Context, m *vaultModel, state *tfsdk.State, d *diag.Diagnostics) {
+	if err := r.read(ctx, m); err != nil {
+		apiError(d, requestFailed, err)
+		return
+	}
+	d.Append(state.Set(ctx, m)...)
+}
+
+// fromAPI reads the vault. The API never returns the secret key, and its version is the configuration's.
+func (m *vaultModel) fromAPI(ctx context.Context, v vaultView, org string) {
+	m.ID, m.OrganizationID, m.ResourceName = types.StringValue(v.Slug), types.StringValue(org), types.StringValue(v.ResourceName)
+	m.Name, m.Tags, m.Status = types.StringValue(v.Name), mapValue(ctx, v.Tags), types.StringValue(v.Status)
+	version := types.Int64Null()
+	if m.S3 != nil {
+		version = m.S3.SecretAccessKeyVersion
+	}
+	m.S3 = nil
+	if s := v.S3; s != nil {
+		m.S3 = &s3Model{Endpoint: types.StringValue(s.Endpoint), Region: types.StringValue(s.Region), Bucket: types.StringValue(s.Bucket), Prefix: types.StringValue(s.Prefix),
+			PathStyle: types.BoolValue(s.PathStyle), AccessKeyID: types.StringValue(s.AccessKeyID), SecretAccessKeyVersion: version}
+	}
+	m.MinimumRetentionDays = types.Int64Null()
+	if v.Protection != nil {
+		m.MinimumRetentionDays = types.Int64Value(v.Protection.MinimumRetentionDays)
+	}
+	if !known(m.OperationID) {
+		m.OperationID = types.StringValue("")
+	}
+	if m.OperationTimeout.IsNull() {
+		m.OperationTimeout = types.StringValue(defaultTimeout)
+	}
+}
+
+func (r *vaultResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var m vaultModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
+		return
+	}
+	if err := r.read(ctx, &m); err != nil {
+		missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err)
+		if missing {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		apiError(&resp.Diagnostics, requestFailed, e)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+	if m.Status.ValueString() != "creating" || m.OperationID.ValueString() == "" {
+		return
+	}
+	// An earlier apply stopped waiting for it.
+	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, &resp.Diagnostics)
+	defer cancel()
+	if err := r.client.Wait(ctx, service, client.OrgPath(r.client.OrganizationID, "operations", m.OperationID.ValueString())); err != nil {
+		apiError(&resp.Diagnostics, "Vault "+m.ID.ValueString()+" wasn't created", err)
+		return
+	}
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+}
+
+func (r *vaultResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var m, old vaultModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &old)...)
+	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
+		return
+	}
+	// A value unknown at plan is only known now.
+	checkProtection(&resp.Diagnostics, m.ID.ValueString(), old.MinimumRetentionDays, m.MinimumRetentionDays)
+	body := map[string]any{}
+	if !m.Name.Equal(old.Name) {
+		body["name"] = m.Name.ValueString()
+	}
+	if !m.Tags.Equal(old.Tags) {
+		tags, d := stringMap(ctx, m.Tags)
+		resp.Diagnostics.Append(d...)
+		body["tags"] = tags
+	}
+	if m.S3 != nil && old.S3 != nil && (!m.S3.AccessKeyID.Equal(old.S3.AccessKeyID) || !m.S3.SecretAccessKeyVersion.Equal(old.S3.SecretAccessKeyVersion)) {
+		body["s3"] = map[string]any{"accessKeyId": m.S3.AccessKeyID.ValueString(), "secretAccessKey": secretKey(ctx, req.Config, &resp.Diagnostics)}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(body) > 0 {
+		if _, err := r.client.Do(ctx, service, "PATCH", r.path(m), body); err != nil {
+			apiError(&resp.Diagnostics, requestFailed, err)
+			return
+		}
+	}
+	if !m.MinimumRetentionDays.Equal(old.MinimumRetentionDays) {
+		if _, err := r.client.Do(ctx, service, "POST", r.path(m, "protect"), map[string]any{"minimumRetentionDays": m.MinimumRetentionDays.ValueInt64()}); err != nil {
+			apiError(&resp.Diagnostics, requestFailed, err)
+			return
+		}
+	}
+	r.refresh(ctx, &m, &resp.State, &resp.Diagnostics)
+}
+
+// Delete leaves the vault in state unless the API says it's gone: every error keeps it there.
+func (r *vaultResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var m vaultModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() || !validateOrg(m.OrganizationID, r.client, &resp.Diagnostics) {
+		return
+	}
+	ctx, cancel := timeoutContext(ctx, m.OperationTimeout, &resp.Diagnostics)
+	defer cancel()
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	out, err := r.client.Do(ctx, service, "DELETE", r.path(m), nil)
+	if err == nil {
+		err = waitResponse(ctx, r.client, out)
+	}
+	if err == nil {
+		return
+	}
+	var e *client.Error
+	if errors.As(err, &e) && e.Code == "vault_protected" {
+		apiError(&resp.Diagnostics, "Vault "+m.ID.ValueString()+" is protected and wasn't destroyed", err)
+		return
+	}
+	if missing, e := confirmedMissing(ctx, r.client, m.ProjectID.ValueString(), err); !missing {
+		apiError(&resp.Diagnostics, requestFailed, e)
+	}
+}
+func (r *vaultResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	importState(ctx, r.client, "bkv_", req, resp)
+}
