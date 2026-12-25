@@ -45,7 +45,8 @@ type fakeAPI struct {
 
 	unreachable bool
 	busy        string
-	lose        bool // every PATCH is carried out, and its answer lost
+	query       string // the last DELETE of the vault's
+	lose        bool   // every PATCH is carried out, and its answer lost
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	p := r.URL.EscapedPath()
+	if r.Method == "DELETE" && p == vault {
+		f.query = r.URL.RawQuery
+	}
 	var body map[string]any
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
@@ -256,6 +260,25 @@ func TestAccS3Vault(t *testing.T) {
 			ImportStateVerifyIgnore: []string{"operation_id", "s3.secret_access_key_version"}},
 		{Config: pb + bucket("renamed", "other", "AKIA3", "hunter3", "2"), ConfigPlanChecks: action(plancheck.ResourceActionReplace)},
 		{Config: pb + strings.Replace(protected(""), `"main" {`, `"offsite" {`, 1), ConfigPlanChecks: action(plancheck.ResourceActionReplace)},
+	}})
+}
+
+// keep_data is for a vault in the customer's bucket, changes nothing there, and is sent when it's destroyed.
+func TestAccVaultKeepData(t *testing.T) {
+	f, pb := start(t)
+	keeping := strings.Replace(bucket("offsite", "acme", "AKIA1", "hunter1", "1"), "s3 = {", "keep_data = true\n  s3 = {", 1)
+	sent := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if f.query != want || len(f.bodies["PATCH "+vault]) != 0 {
+				return fmt.Errorf("DELETE ?%s, want ?%s; patches %v", f.query, want, f.bodies["PATCH "+vault])
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, CheckDestroy: sent("keepData=true"), Steps: []resource.TestStep{
+		{Config: pb + strings.Replace(protected(""), `= "main"`, "= \"main\"\n  keep_data = true", 1), PlanOnly: true, ExpectError: regexp.MustCompile("Only a vault in your own bucket can keep its data")},
+		{Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1")},
+		{Config: pb + keeping, Check: sent("")},
 	}})
 }
 

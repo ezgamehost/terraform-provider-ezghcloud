@@ -25,6 +25,7 @@ type vaultModel struct {
 	Tags                 types.Map    `tfsdk:"tags"`
 	S3                   *s3Model     `tfsdk:"s3"`
 	MinimumRetentionDays types.Int64  `tfsdk:"minimum_retention_days"`
+	KeepData             types.Bool   `tfsdk:"keep_data"`
 	Status               types.String `tfsdk:"status"`
 	OperationID          types.String `tfsdk:"operation_id"`
 	OperationTimeout     types.String `tfsdk:"operation_timeout"`
@@ -71,6 +72,7 @@ func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			"secret_access_key_version": schema.Int64Attribute{Optional: true, Description: "Any number. Change it when secret_access_key changes, so Terraform sends the new one."},
 		}},
 		"minimum_retention_days": schema.Int64Attribute{Optional: true, Description: "Protects a vault in EZGH Object Storage: nobody can delete a recovery point in it until this many days after its backup finished, 1 to 3650, and the project can't be deleted while the vault holds one still inside that window. It can be raised in place, never lowered or removed, and can take up to a day to cover everything the vault holds."},
+		"keep_data":              schema.BoolAttribute{Optional: true, Description: "With s3: destroying the vault leaves its objects in your bucket. Its encryption key is destroyed all the same, so they can never be restored, by anyone. Apply it before destroying. It also lets a vault whose bucket can't be reached, or has lost recovery points, be destroyed."},
 		"status":                 schema.StringAttribute{Computed: true, Description: "creating, available, degraded, failed or deleting."},
 		"operation_id":           schema.StringAttribute{Computed: true, Description: "The operation that created the vault; unavailable on import.", PlanModifiers: keep},
 		"operation_timeout":      schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultTimeout), Description: "Maximum wait for creating or destroying the vault, for example 60m."},
@@ -85,6 +87,11 @@ func (*vaultResource) ValidateConfig(ctx context.Context, req resource.ValidateC
 	var s3 types.Object
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("minimum_retention_days"), &days)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("s3"), &s3)...)
+	var keepData types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("keep_data"), &keepData)...)
+	if keepData.ValueBool() && s3.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("keep_data"), "Only a vault in your own bucket can keep its data", "Remove keep_data, or add s3.")
+	}
 	if !known(days) {
 		return
 	}
@@ -366,14 +373,18 @@ func (r *vaultResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := write(ctx, r.client, "DELETE", r.path(m), nil)
+	target := r.path(m)
+	if m.KeepData.ValueBool() {
+		target += "?keepData=true"
+	}
+	out, err := write(ctx, r.client, "DELETE", target, nil)
 	// The vault is still being created or deleted, by an apply that stopped waiting: wait, then ask again.
 	for tries := 0; tries < 3 && busyWith(err) != ""; tries++ {
 		if waitErr := r.client.Wait(ctx, service, client.OrgPath(r.client.OrganizationID, "operations", busyWith(err))); ctx.Err() != nil {
 			err = waitErr
 			break
 		}
-		out, err = write(ctx, r.client, "DELETE", r.path(m), nil)
+		out, err = write(ctx, r.client, "DELETE", target, nil)
 	}
 	if err == nil {
 		err = waitResponse(ctx, r.client, out)
