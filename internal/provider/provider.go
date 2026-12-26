@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
+	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/backups"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/caches"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/cdn"
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/certificates"
@@ -110,6 +111,7 @@ func (p *cloudProvider) Resources(context.Context) []func() resource.Resource {
 	out = append(out, caches.Resources()...)
 	out = append(out, hostedqueues.Resources()...)
 	out = append(out, warehouse.Resources()...)
+	out = append(out, backups.Resources()...)
 	out = append(out, lake.Resources()...)
 	out = append(out, files.Resources()...)
 	out = append(out, dns.Resources()...)
