@@ -83,7 +83,7 @@ jobs:
               printf '%s\n' {linux,darwin,windows}/{amd64,arm64} | nice xargs -P 3 -I{} \
                 sh -c 'GOOS=${1%/*} GOARCH=${1#*/} CGO_ENABLED=0 go build -o "$RUNNER_TEMP/$1/" .' - {}
       - uses: actions/cache/save@v6
-        if: always() # TEMP
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: |
             ~/.cache/go-build
