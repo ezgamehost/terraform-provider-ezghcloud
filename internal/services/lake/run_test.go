@@ -10,6 +10,7 @@ import (
 )
 
 func TestAccLakePipelineRunMetadata(t *testing.T) {
+	t.Parallel()
 	const id = "lpr_r1u2n3r4u5n6"
 	const route = pipelinePath + "/runs/" + id
 	const ref = "data.ezghcloud_lake_pipeline_run.sales"

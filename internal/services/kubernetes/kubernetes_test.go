@@ -53,6 +53,7 @@ func modifyCluster(t *testing.T, state, plan clusterModel) resource.ModifyPlanRe
 }
 
 func TestClusterCreateRetainsIdentityOnFailedOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -82,6 +83,7 @@ func TestClusterCreateRetainsIdentityOnFailedOperation(t *testing.T) {
 }
 
 func TestClusterVersionSkipRefusedAtPlan(t *testing.T) {
+	t.Parallel()
 	for _, to := range []string{"1.38", "1.35", "1.36.2"} {
 		plan := activeCluster()
 		plan.Version = types.StringValue(to)
@@ -98,6 +100,7 @@ func TestClusterVersionSkipRefusedAtPlan(t *testing.T) {
 }
 
 func TestClusterImmutableFieldsRefusedAtPlan(t *testing.T) {
+	t.Parallel()
 	changes := map[string]func(*clusterModel){
 		"subnet_id":                func(m *clusterModel) { m.SubnetID = types.StringValue("sbn_999999999999") },
 		"bot_id":                   func(m *clusterModel) { m.BotID = types.StringUnknown() },
@@ -116,6 +119,7 @@ func TestClusterImmutableFieldsRefusedAtPlan(t *testing.T) {
 }
 
 func TestClusterPrecheckFailedKeepsReasons(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(409)
@@ -141,6 +145,7 @@ func TestClusterPrecheckFailedKeepsReasons(t *testing.T) {
 }
 
 func TestNodeGroupDesiredSizeNeverDrifts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	v := nodeGroupView{Slug: "kng_123456789abc", Cluster: "kcl_123456789abc", MinSize: 1, MaxSize: 10, DesiredSize: 7}
 	m := nodeGroupModel{DesiredSize: types.Int64Value(2)}
@@ -156,6 +161,7 @@ func TestNodeGroupDesiredSizeNeverDrifts(t *testing.T) {
 }
 
 func TestAddonConfigurationSemanticEquality(t *testing.T) {
+	t.Parallel()
 	if !sameJSON(`{"a": 1, "b": [true]}`, `{"b":[true],"a":1}`) || sameJSON(`{"a":1}`, `{"a":2}`) {
 		t.Fatal("sameJSON")
 	}
@@ -183,6 +189,7 @@ func TestAddonConfigurationSemanticEquality(t *testing.T) {
 }
 
 func TestAccessEntryPolicyScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	policies, _ := types.ListValueFrom(ctx, accessPolicyType, []accessPolicy{
 		{Policy: types.StringValue("view"), Namespaces: types.ListNull(types.StringType)},
@@ -206,6 +213,7 @@ func TestAccessEntryPolicyScope(t *testing.T) {
 // A create whose wait the timeout cuts short keeps the cluster in state, creating, as a warning; the
 // next Read waits for the operation and reads the cluster as it ended.
 func TestClusterCutShortWaitKeepsStateAndReadWaits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var done atomic.Bool
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +258,7 @@ func TestClusterCutShortWaitKeepsStateAndReadWaits(t *testing.T) {
 
 // A node group updating under an operation state holds is waited for, then read again.
 func TestNodeGroupReadWaitsWhileUpdating(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var waited atomic.Bool
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +289,7 @@ func TestNodeGroupReadWaitsWhileUpdating(t *testing.T) {
 
 // A failed node group is planned as a replacement.
 func TestNodeGroupFailedIsReplaced(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &nodeGroupResource{}
 	var m nodeGroupModel
@@ -296,6 +306,7 @@ func TestNodeGroupFailedIsReplaced(t *testing.T) {
 // An imported cluster has no bootstrap_creator_access (the API doesn't show it): whatever the config
 // says is kept, even false, without a can't-change refusal.
 func TestClusterImportedCreatorAccess(t *testing.T) {
+	t.Parallel()
 	var m clusterModel
 	m.fromAPI(context.Background(), clusterView{Slug: "kcl_123456789abc"}, "org_test")
 	if !m.BootstrapCreatorAccess.IsNull() {
@@ -310,6 +321,7 @@ func TestClusterImportedCreatorAccess(t *testing.T) {
 
 // A failed add-on is replaced, except one that can't be removed: that stays, with a warning.
 func TestAddonFailedReplacedUnlessLasting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &addonResource{}
 	for name, replaced := range map[string]bool{"metrics-server": true, "pod-identity-agent": true, "coredns": false} {
@@ -327,6 +339,7 @@ func TestAddonFailedReplacedUnlessLasting(t *testing.T) {
 
 // An add-on a new cluster doesn't install keeps its addon_exists refusal: it was made elsewhere.
 func TestAddonExistsOutsideDefaultsIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var listed atomic.Bool
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -350,6 +363,7 @@ func TestAddonExistsOutsideDefaultsIsRefused(t *testing.T) {
 
 // control_plane_metrics goes in the create body, in a PATCH only when it changes, and is read back.
 func TestClusterControlPlaneMetrics(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var bodies []map[string]any
 	metrics := false

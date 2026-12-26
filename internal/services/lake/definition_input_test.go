@@ -9,6 +9,7 @@ import (
 )
 
 func TestPipelineDefinitionInput(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile("../../../examples/lake-pipelines/order-drops.json")
 	if err != nil {
 		t.Fatal(err)

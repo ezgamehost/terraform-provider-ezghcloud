@@ -36,6 +36,7 @@ func replaces(t *testing.T, s schema.Schema, name string) bool {
 }
 
 func TestSchemasReplaceOnlyWhatMoves(t *testing.T) {
+	t.Parallel()
 	s := schemaOf(&clusterResource{})
 	for _, name := range []string{"engine", "subnet_id", "project_id"} {
 		if !replaces(t, s, name) {
@@ -112,6 +113,7 @@ func modifyPlan(t *testing.T, r resource.ResourceWithModifyPlan, state, plan any
 }
 
 func TestClusterPlanRefusesWhatCantGoBack(t *testing.T) {
+	t.Parallel()
 	r := &clusterResource{}
 	old := kafka()
 	for name, change := range map[string]func(*clusterModel){
@@ -145,6 +147,7 @@ func TestClusterPlanRefusesWhatCantGoBack(t *testing.T) {
 }
 
 func TestClusterUpdateSendsOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
 	old := kafka()
 	next := old
 	next.Settings = types.ObjectValueMust(settingsTypes, map[string]attr.Value{"auto_create_topics": types.BoolValue(false), "default_retention_ms": types.Int64Unknown(), "default_partitions": types.Int64Value(1)})
@@ -162,6 +165,7 @@ func TestClusterUpdateSendsOnlyWhatChanged(t *testing.T) {
 }
 
 func TestTopicPlanRefusesFewerPartitionsOrCopies(t *testing.T) {
+	t.Parallel()
 	r := newTopic()
 	old := topicModel{objectBase: objectBase{ID: types.StringValue("hqc_123456789abc/ingest"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), ClusterID: types.StringValue("hqc_123456789abc"), Origin: types.StringValue("api")},
 		Name: types.StringValue("ingest"), Partitions: types.Int64Value(6), ReplicationFactor: types.Int64Value(3), Config: types.MapNull(types.StringType)}
@@ -188,6 +192,7 @@ func TestTopicPlanRefusesFewerPartitionsOrCopies(t *testing.T) {
 }
 
 func TestJSONStateKeepsTheConfiguredText(t *testing.T) {
+	t.Parallel()
 	prior := types.StringValue(`{ "x-max-length": 1000 }`)
 	if got := jsonState(prior, []byte(`{"x-max-length":1000}`)); !got.Equal(prior) {
 		t.Errorf("same meaning: %s", got)

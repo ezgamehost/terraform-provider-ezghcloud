@@ -5,6 +5,7 @@ import (
 )
 
 func TestCanonicalIdentifierUsesSlug(t *testing.T) {
+	t.Parallel()
 	got, err := canonicalID(map[string]any{"id": "uuid-value", "slug": "ins_123456789abc"})
 	if err != nil || got != "ins_123456789abc" {
 		t.Fatalf("id=%q err=%v", got, err)
@@ -15,6 +16,7 @@ func TestCanonicalIdentifierUsesSlug(t *testing.T) {
 }
 
 func TestSizeConversionIsExact(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"1", "1073741824", "9223372036854775808"} {
 		if err := validateSizeBytes(s); err != nil {
 			t.Fatalf("%s: %v", s, err)
@@ -28,6 +30,7 @@ func TestSizeConversionIsExact(t *testing.T) {
 }
 
 func TestOperationTargetRetainsAssignedResource(t *testing.T) {
+	t.Parallel()
 	id, err := operationResourceID([]byte(`{"id":"operation-id","target":{"id":"ins_123456789abc"}}`), "instance")
 	if err != nil || id != "ins_123456789abc" {
 		t.Fatalf("%q %v", id, err)

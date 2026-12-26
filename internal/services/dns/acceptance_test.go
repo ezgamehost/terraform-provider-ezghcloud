@@ -128,6 +128,7 @@ resource "ezghcloud_dns_zone" "main" {
 `
 
 func TestAccZoneAndDataSource(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_dns_zone.main"
 	data := `
@@ -169,6 +170,7 @@ resource "ezghcloud_dns_record_set" "www" {
 `
 
 func TestAccRecordSetLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.zone = map[string]any{"slug": "zon_000000000001", "domain": "example.com", "tags": map[string]any{}, "status": "active", "nameservers": []any{},
 		"verification": map[string]any{"txtName": "", "txtValue": ""}, "dnssec": map[string]any{"enabled": false}}
@@ -193,6 +195,7 @@ func TestAccRecordSetLifecycle(t *testing.T) {
 }
 
 func TestAccRecordSetManagedRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.zone = map[string]any{"slug": "zon_000000000001", "domain": "example.com", "tags": map[string]any{}, "status": "active", "nameservers": []any{},
 		"verification": map[string]any{"txtName": "", "txtValue": ""}, "dnssec": map[string]any{"enabled": false}}
@@ -203,6 +206,7 @@ func TestAccRecordSetManagedRefused(t *testing.T) {
 }
 
 func TestAccRecordSetExistsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.zone = map[string]any{"slug": "zon_000000000001", "domain": "example.com", "tags": map[string]any{}, "status": "active", "nameservers": []any{},
 		"verification": map[string]any{"txtName": "", "txtValue": ""}, "dnssec": map[string]any{"enabled": false}}
@@ -219,6 +223,7 @@ func (f *fixture) activeZone() {
 
 // A record set another service owns can't be created or imported: no apply could ever clear it.
 func TestAccManagedRecordSetRefusedOnCreateAndImport(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.activeZone()
 	f.sets = []map[string]any{{"name": "www", "type": "A", "ttl": 300, "values": []any{"192.0.2.9"},
@@ -234,6 +239,7 @@ func TestAccManagedRecordSetRefusedOnCreateAndImport(t *testing.T) {
 }
 
 func TestAccZoneTagChangeRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	withTags := func(v string) string {
 		return f.provider() + fmt.Sprintf(`
@@ -251,6 +257,7 @@ resource "ezghcloud_dns_zone" "main" {
 }
 
 func TestAccNonCanonicalNamesRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.activeZone()
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{

@@ -147,6 +147,7 @@ resource "ezghcloud_certificate_domain_authorization" "example" {
 `
 
 func TestAccAuthorizationLinksAndUnlinksZone(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_certificate_domain_authorization.example"
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
@@ -181,6 +182,7 @@ func TestAccAuthorizationLinksAndUnlinksZone(t *testing.T) {
 // A create that finds the authorization already there (a first apply whose link DNS refused
 // keeps it) names the import that adopts it.
 func TestAccAuthorizationExistingNamesImport(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.reused = true
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
@@ -203,6 +205,7 @@ resource "ezghcloud_certificate" "example" {
 `
 
 func TestAccCertificateWaitsForIssuance(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := "ezghcloud_certificate.example"
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
@@ -226,6 +229,7 @@ func TestAccCertificateWaitsForIssuance(t *testing.T) {
 }
 
 func TestAccCertificateFailedOperation(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.failIssuance = "CAA forbids issuance"
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
@@ -234,6 +238,7 @@ func TestAccCertificateFailedOperation(t *testing.T) {
 }
 
 func TestAccNonCanonicalNamesRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: f.provider() + `

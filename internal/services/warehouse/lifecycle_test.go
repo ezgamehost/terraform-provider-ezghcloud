@@ -225,15 +225,15 @@ data "ezghcloud_warehouse" "analytics" {
 
 func providerBlock(url string) string {
 	return fmt.Sprintf(`provider "ezghcloud" {
-  endpoints = { warehouse = %[1]q, orgs = %[1]q }
+  api_token       = "t"
+  organization_id = "org_test"
+  endpoints       = { warehouse = %[1]q, orgs = %[1]q }
 }
 `, url)
 }
 
 func start(t *testing.T) (*fakeAPI, string) {
 	t.Helper()
-	t.Setenv("EZGHCLOUD_API_TOKEN", "t")
-	t.Setenv("EZGHCLOUD_ORGANIZATION_ID", "org_test")
 	f := newFake()
 	s := httptest.NewServer(f)
 	t.Cleanup(s.Close)
@@ -245,6 +245,7 @@ func start(t *testing.T) (*fakeAPI, string) {
 // Only the database resource calls the database routes, and destroying it deletes My_DB alone: the
 // database events, made outside Terraform, is never touched.
 func TestAccWarehouseLifecycle(t *testing.T) {
+	t.Parallel()
 	f, pb := start(t)
 	wh := prefix + "/" + whID
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
@@ -348,6 +349,7 @@ func TestAccWarehouseLifecycle(t *testing.T) {
 // A database that already exists is an error naming terraform import, never adopted; destroying a
 // database shows the API's deletion-protection refusal.
 func TestDatabaseCreateConflictSaysImportAndDeleteShowsDeletionProtection(t *testing.T) {
+	t.Parallel()
 	f, pb := start(t)
 	existing := pb + config("26.8", 1, 1, 100, "default", "false") + `
 resource "ezghcloud_warehouse_database" "events" {
@@ -396,6 +398,7 @@ resource "ezghcloud_warehouse_connection" "clicks" {
 // Connections send each type's fields alone; a second connection to the same bucket shows the API's
 // refusal; a broken one stays in state; a database dropped outside Terraform is created again.
 func TestAccWarehouseConnections(t *testing.T) {
+	t.Parallel()
 	f, pb := start(t)
 	wh := prefix + "/" + whID
 	second := `
@@ -466,6 +469,7 @@ resource "ezghcloud_warehouse_connection" "lake2" {
 }
 
 func TestAccWarehouseLakeConnection(t *testing.T) {
+	t.Parallel()
 	f, pb := start(t)
 	const addr = "ezghcloud_warehouse_connection.orders"
 	const table = "ltb_4k2m9x0a7qpe"
@@ -535,6 +539,7 @@ resource "ezghcloud_warehouse_connection" "orders" {
 
 // Each type's fields, refused at plan on another type, as the API refuses them.
 func TestConnectionConfigRefusedAtPlan(t *testing.T) {
+	t.Parallel()
 	_, pb := start(t)
 	conn := func(body string) string {
 		return pb + config("26.8", 1, 1, 100, "default", "false") + `

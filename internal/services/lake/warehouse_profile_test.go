@@ -136,6 +136,7 @@ func (f *profileFixture) handleProfile(w http.ResponseWriter, r *http.Request, r
 }
 
 func TestAccWarehouseExecutionProfile(t *testing.T) {
+	t.Parallel()
 	f, base := newProfile(t)
 	first := base + profileConfig + profileLookup
 	next := strings.Replace(first, "secret_version = 1", "secret_version = 2", 1)

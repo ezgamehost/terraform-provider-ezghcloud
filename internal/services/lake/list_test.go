@@ -11,6 +11,7 @@ import (
 )
 
 func TestAccLakePipelineListFilters(t *testing.T) {
+	t.Parallel()
 	const lookup = "data.ezghcloud_lake_pipelines.sales"
 	f, base := newDraft(t)
 	_, raw := example(t, "daily-sales")

@@ -17,6 +17,7 @@ import (
 // Routes are replaced only against the version the plan was made from, local routes and route
 // states never reach state, and a response without the table's identity can't replace it.
 func TestRouteTableReplacesRoutesConditionally(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	etag, replaced, malformed := `"1"`, 0, false
 	local := json.RawMessage(`{"destination":"10.0.0.0/16","target":{"type":"local","id":null},"state":"active"}`)
@@ -100,6 +101,7 @@ func TestRouteTableReplacesRoutesConditionally(t *testing.T) {
 
 // A destination the API would spell differently, or give two routes, is refused at plan time.
 func TestRouteTableValidatesDestinations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &routeTableResource{}
 	var s resource.SchemaResponse

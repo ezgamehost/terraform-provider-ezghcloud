@@ -55,6 +55,7 @@ func bucketFixture() *bucketModel {
 }
 
 func TestReadRequiresConfirmedAbsence(t *testing.T) {
+	t.Parallel()
 	root := client.OrgPath(testOrg, "projects", testProject)
 	for _, condition := range []string{"credential revoked", "project hidden", "list denied", "listed on next page", "list malformed", "confirmed missing"} {
 		t.Run(condition, func(t *testing.T) {
@@ -112,6 +113,7 @@ func TestReadRequiresConfirmedAbsence(t *testing.T) {
 }
 
 func TestInterruptedCreateRetainsIdentity(t *testing.T) {
+	t.Parallel()
 	// The response Location uses an organization UUID, even on requests
 	// authenticated using a prefixed organization ID.
 	loc := client.OrgPath(testOrgUUID, "operations", testOp)
@@ -150,6 +152,7 @@ func TestInterruptedCreateRetainsIdentity(t *testing.T) {
 }
 
 func TestMaintenanceCompareAndSwap(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"concurrent change", "etag missing", "precondition failed"} {
 		t.Run(failure, func(t *testing.T) {
 			puts := 0
@@ -191,6 +194,7 @@ func TestMaintenanceCompareAndSwap(t *testing.T) {
 }
 
 func TestSchemaChanges(t *testing.T) {
+	t.Parallel()
 	old := []column{{Name: "ts", Type: "timestamptz", Required: true, FieldID: 1}, {Name: "id", Type: "long", FieldID: 2}}
 	if err := validColumns(old, "ts"); err != nil {
 		t.Fatal(err)
@@ -219,6 +223,7 @@ func TestSchemaChanges(t *testing.T) {
 }
 
 func TestLakeImportRequiresCanonicalProject(t *testing.T) {
+	t.Parallel()
 	for _, k := range []kind{bucketKind, namespaceKind, tableKind} {
 		r := &catalogResource{kind: k}
 		var schema resource.SchemaResponse
@@ -232,6 +237,7 @@ func TestLakeImportRequiresCanonicalProject(t *testing.T) {
 }
 
 func TestFinishedCreateAndExpiredOperationKeepLiveResource(t *testing.T) {
+	t.Parallel()
 	root := client.OrgPath(testOrg, "projects", testProject, "table-buckets", testBucket)
 	c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
@@ -266,6 +272,7 @@ func TestFinishedCreateAndExpiredOperationKeepLiveResource(t *testing.T) {
 }
 
 func TestLakeRefusesDeleteAfterWriterChange(t *testing.T) {
+	t.Parallel()
 	const id = "ltb_aaaaaaaaaaaa"
 	for _, status := range []string{"managed", "unknown"} {
 		c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {

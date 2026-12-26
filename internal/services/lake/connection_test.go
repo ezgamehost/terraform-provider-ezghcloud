@@ -77,6 +77,7 @@ func dropsRequest() object {
 }
 
 func TestAccLakePipelineConnection(t *testing.T) {
+	t.Parallel()
 	f := new(previewAPI)
 	f.route = connectionRoute(f, dropsRequest())
 	cfg := previewServer(t, f) + connectionConfig
@@ -106,6 +107,7 @@ func TestAccLakePipelineConnection(t *testing.T) {
 }
 
 func TestAccLakePipelineSources(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, producer, id, selector, start, format, options string
 		want                                                 object
@@ -162,6 +164,7 @@ func TestOpenTofuLakeConnectionImport(t *testing.T) {
 }
 
 func TestAccLakeConnectionScopeDrift(t *testing.T) {
+	t.Parallel()
 	api := new(previewAPI)
 	original := connectionRoute(api, dropsRequest())
 	changed := false

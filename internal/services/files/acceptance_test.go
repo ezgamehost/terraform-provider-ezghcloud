@@ -244,6 +244,7 @@ resource "ezghcloud_file_system" "shared" {
 `
 
 func TestAccFileSystemLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(name string, tls bool) string {
 		return f.provider() + fmt.Sprintf(fileSystem, name, tls) + `
@@ -281,6 +282,7 @@ data "ezghcloud_file_system" "shared" {
 }
 
 func TestAccMountTargetLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(cidrs string) string {
 		return f.provider() + fmt.Sprintf(fileSystem, "shared", false) + fmt.Sprintf(`
@@ -318,6 +320,7 @@ resource "ezghcloud_mount_target" "web" {
 }
 
 func TestAccAccessPointLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := func(name, path string, uid int) string {
 		return f.provider() + fmt.Sprintf(fileSystem, "shared", false) + fmt.Sprintf(`
@@ -369,6 +372,7 @@ resource "ezghcloud_access_point" "root" {
 // A create whose operation fails reports the operation's code and message; a destroy that meets a
 // delete already in progress waits for it.
 func TestAccMountTargetFailedCreateAndBusyDelete(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	config := f.provider() + fmt.Sprintf(fileSystem, "shared", false) + `
 resource "ezghcloud_mount_target" "web" {

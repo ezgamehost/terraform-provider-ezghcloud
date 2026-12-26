@@ -32,6 +32,7 @@ func errorsOf(d diag.Diagnostics) string {
 }
 
 func TestValidateAtPlan(t *testing.T) {
+	t.Parallel()
 	if d := validate(model()); d.HasError() {
 		t.Fatal(errorsOf(d))
 	}
@@ -83,6 +84,7 @@ func TestValidateAtPlan(t *testing.T) {
 // The body is the whole spec, every field present, so a replace resets nothing by leaving it out.
 // The body never has waf: left out, cdn-api keeps the WAF ezghcloud_cdn_distribution_waf attached.
 func TestBodyIsTheWholeSpec(t *testing.T) {
+	t.Parallel()
 	m := model()
 	var d diag.Diagnostics
 	got, _ := json.Marshal(m.body(context.Background(), &d))
@@ -93,6 +95,7 @@ func TestBodyIsTheWholeSpec(t *testing.T) {
 }
 
 func TestSchema(t *testing.T) {
+	t.Parallel()
 	var sr resource.SchemaResponse
 	(&distributionResource{}).Schema(context.Background(), resource.SchemaRequest{}, &sr)
 	for _, name := range []string{"id", "default_hostname", "status", "resource_name"} {
@@ -108,6 +111,7 @@ func TestSchema(t *testing.T) {
 // State from before the carry was kept has none: the replace starts from a fresh read, its carry and
 // its ETag. A carry in state (even an empty one) is used as it is, without a read.
 func TestLastReadWithoutCarry(t *testing.T) {
+	t.Parallel()
 	reads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads++
@@ -131,6 +135,7 @@ func TestLastReadWithoutCarry(t *testing.T) {
 // Caching left out plans cdn-api's defaults (off), a response without it (a cdn-api from before
 // caching) reads as them, and a body sends it only when it isn't them.
 func TestCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var sr resource.SchemaResponse
 	(&distributionResource{}).Schema(ctx, resource.SchemaRequest{}, &sr)

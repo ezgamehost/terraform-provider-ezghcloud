@@ -13,6 +13,7 @@ import (
 )
 
 func TestDeletedRelationParentConfirmedByOrganization(t *testing.T) {
+	t.Parallel()
 	for _, orgVisible := range []bool{true, false} {
 		t.Run(map[bool]string{true: "visible", false: "hidden"}[orgVisible], func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,7 @@ func TestDeletedRelationParentConfirmedByOrganization(t *testing.T) {
 }
 
 func TestOrganizationMismatchBlocksUpdateAndDelete(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(500) }))
 	defer server.Close()

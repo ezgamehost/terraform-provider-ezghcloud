@@ -38,6 +38,7 @@ func fakeRoutes(written any) []any {
 }
 
 func TestAccNetworkLifecycle(t *testing.T) {
+	t.Parallel()
 	// The NAT gateway is its own operation, as network-api serves it: a create or delete answers
 	// 202 with the gateway and its own URL as Location; natReads counts the reads since, the
 	// first answering it provisioning or deleting, the next active or 404.
@@ -300,6 +301,7 @@ data "ezghcloud_firewall" "test" {
 }
 
 func TestAccNetworkGatewayLifecycle(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	objects := map[string]map[string]any{}
 	versions := map[string]int{}

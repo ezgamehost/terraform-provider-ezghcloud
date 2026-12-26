@@ -8,6 +8,7 @@ import (
 )
 
 func TestSourceScopeBeforeGrant(t *testing.T) {
+	t.Parallel()
 	scope := func(producer, selector, start, format string, fields, options map[string]string) bool {
 		m := connectionModel{Selector: types.StringValue(selector), Start: types.StringValue(start), Format: types.StringValue(format)}
 		m.Producer = types.StringValue(producer)

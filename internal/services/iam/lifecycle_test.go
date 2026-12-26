@@ -14,6 +14,7 @@ import (
 )
 
 func TestCreateBotAndRead(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/organizations/org_test/bots" || r.Method != "POST" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
@@ -37,6 +38,7 @@ func TestCreateBotAndRead(t *testing.T) {
 }
 
 func TestFrameworkCreatePersistsBotState(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"id":"bot-id","name":"deployer","slug":"bot_deployer","resourceName":"ezgh:test:bot_deployer"}`))
 	}))
@@ -63,6 +65,7 @@ func TestFrameworkCreatePersistsBotState(t *testing.T) {
 }
 
 func TestAcceptedInvitationDestroyNeverRemovesMember(t *testing.T) {
+	t.Parallel()
 	writes := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -81,6 +84,7 @@ func TestAcceptedInvitationDestroyNeverRemovesMember(t *testing.T) {
 }
 
 func TestMalformedEntityResponseDoesNotMeanAbsent(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"error":"incomplete"}`)) }))
 	defer server.Close()
 	c := client.New(client.Config{OrganizationID: "org_test", Endpoints: map[string]string{"orgs": server.URL}})
@@ -94,6 +98,7 @@ func TestMalformedEntityResponseDoesNotMeanAbsent(t *testing.T) {
 }
 
 func TestRelationshipChangesOnlyOneMemberWithETag(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -124,6 +129,7 @@ func TestRelationshipChangesOnlyOneMemberWithETag(t *testing.T) {
 }
 
 func TestDeleteOfMissingEntitySucceeds(t *testing.T) {
+	t.Parallel()
 	for _, orgStatus := range []int{http.StatusOK, http.StatusNotFound} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodDelete {

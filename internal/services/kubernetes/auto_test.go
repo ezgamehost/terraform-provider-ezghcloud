@@ -17,6 +17,7 @@ import (
 )
 
 func TestAutoTimeoutAndStateFences(t *testing.T) {
+	// not parallel: the first read must finish within 300 ms
 	var calls atomic.Int32
 	var status atomic.Value
 	status.Store("degraded")
@@ -67,6 +68,7 @@ func TestAutoTimeoutAndStateFences(t *testing.T) {
 }
 
 func TestAutoModeConditionalUpdate(t *testing.T) {
+	t.Parallel()
 	var count atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
@@ -103,6 +105,7 @@ func TestAutoModeConditionalUpdate(t *testing.T) {
 }
 
 func TestAutoCreateFollowup(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"old", "unavailable", "denied", "stalled", "changed"} {
 		t.Run(step, func(t *testing.T) {
 			var posted, put atomic.Int32
@@ -170,6 +173,7 @@ func TestAutoCreateFollowup(t *testing.T) {
 	}
 }
 func TestAutoReadDoesNotWaitForWorkers(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -220,6 +224,7 @@ func TestAutoReadDoesNotWaitForWorkers(t *testing.T) {
 	}
 }
 func TestAutoReplacementRejectedAtPlan(t *testing.T) {
+	t.Parallel()
 	state := activeCluster()
 	state.AutoMode = &autoModeModel{NodeBot: types.StringValue("bot_123456789abc"), WorkerLimit: types.Int64Value(5), Pools: types.MapNull(poolType)}
 	for _, key := range []string{"name", "project_id"} {

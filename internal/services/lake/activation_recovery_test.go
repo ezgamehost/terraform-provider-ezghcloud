@@ -13,6 +13,7 @@ import (
 )
 
 func TestRecoverPendingActivation(t *testing.T) {
+	t.Parallel()
 	// A terminal operation failure can leave a selected, failed enrollment.
 	// Recover only a matching receipt, without issuing another activation.
 	const id, bot = "lpl_111111111111", "bot_333333333333"

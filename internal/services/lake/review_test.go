@@ -114,6 +114,7 @@ func (f *reviewFixture) reviewRoute(w http.ResponseWriter, r *http.Request, body
 }
 
 func TestAccLakePipelineReview(t *testing.T) {
+	t.Parallel()
 	f, base := newReview(t)
 	plan := base + planConfig
 	first := plan + fmt.Sprintf(activateConfig, hash([]byte("plan1"))) + versionConfig

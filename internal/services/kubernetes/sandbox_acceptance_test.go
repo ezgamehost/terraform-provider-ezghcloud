@@ -17,6 +17,7 @@ import (
 )
 
 func TestAccKubernetesSandboxLifecycle(t *testing.T) {
+	t.Parallel()
 	const (
 		base               = "/v1/organizations/org_test"
 		clusterID          = "kcl_123456789abc"

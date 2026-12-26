@@ -20,6 +20,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
+// Tests run in parallel, so none sets this for itself.
+func init() { deletePoll = time.Millisecond }
+
 func testClient(t *testing.T, h http.HandlerFunc) *client.Client {
 	t.Helper()
 	s := httptest.NewServer(h)
@@ -70,6 +73,7 @@ func available(ctx context.Context) databaseModel {
 }
 
 func TestDatabaseCreateRetainsIdentityOnFailedOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -102,6 +106,7 @@ func TestDatabaseCreateRetainsIdentityOnFailedOperation(t *testing.T) {
 
 // A create that outlasts its wait isn't failed: an error would taint it, and the next apply would destroy it.
 func TestDatabaseCreateTimeoutKeepsDatabase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
@@ -128,6 +133,7 @@ func TestDatabaseCreateTimeoutKeepsDatabase(t *testing.T) {
 
 // storage_size_gib is a floor: a configuration below the database's size is a warning and no change.
 func TestModifyPlanStorageFloor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, max := range []types.Int64{types.Int64Null(), types.Int64Value(200)} {
 		state, plan := available(ctx), available(ctx)
@@ -150,6 +156,7 @@ func TestModifyPlanStorageFloor(t *testing.T) {
 }
 
 func TestModifyPlanStorageGrows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	state, plan := available(ctx), available(ctx)
 	state.StorageSizeGiB, plan.StorageSizeGiB = types.Int64Value(70), types.Int64Value(80)
@@ -162,6 +169,7 @@ func TestModifyPlanStorageGrows(t *testing.T) {
 }
 
 func TestDatabaseUpdateMaxStorageNull(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var body string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +192,7 @@ func TestDatabaseUpdateMaxStorageNull(t *testing.T) {
 }
 
 func TestDatabaseEngineVersionChangeRefusedAtPlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	state, plan := available(ctx), available(ctx)
 	plan.EngineVersion = types.StringValue("17")
@@ -198,6 +207,7 @@ func TestDatabaseEngineVersionChangeRefusedAtPlan(t *testing.T) {
 }
 
 func TestDatabaseRestoreSourceChecked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &databaseResource{}
 	plan := planned(ctx)
@@ -211,6 +221,7 @@ func TestDatabaseRestoreSourceChecked(t *testing.T) {
 }
 
 func TestDatabaseUnknownRestoreSourceWaitsForApply(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &databaseResource{}
 	plan := planned(ctx)
@@ -225,6 +236,7 @@ func TestDatabaseUnknownRestoreSourceWaitsForApply(t *testing.T) {
 
 // A restore source is set once: changing or removing it warns and never replaces the database.
 func TestDatabaseRestoreSourceSetOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, a := range schemaOf(&databaseResource{}).Schema.Attributes {
 		if strings.HasPrefix(name, "source_") && len(a.(schema.StringAttribute).PlanModifiers) != 0 {
@@ -257,6 +269,7 @@ func TestDatabaseRestoreSourceSetOnce(t *testing.T) {
 }
 
 func TestDatabaseStateHoldsNoPassword(t *testing.T) {
+	t.Parallel()
 	for name := range schemaOf(&databaseResource{}).Schema.Attributes {
 		if strings.Contains(name, "password") {
 			t.Fatalf("schema has %s", name)
@@ -270,6 +283,7 @@ func TestDatabaseStateHoldsNoPassword(t *testing.T) {
 }
 
 func TestDatabaseParametersReadOnlyConfiguredKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := databaseModel{}
 	m.Parameters = mapValue(ctx, map[string]string{"work_mem": "8MB", "gone": "1"})
@@ -287,6 +301,7 @@ func TestDatabaseParametersReadOnlyConfiguredKeys(t *testing.T) {
 }
 
 func TestDatabaseDeletionProtectionHonoured(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	calls := 0
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
@@ -301,6 +316,7 @@ func TestDatabaseDeletionProtectionHonoured(t *testing.T) {
 }
 
 func TestOperationResourceIDUsesResourceName(t *testing.T) {
+	t.Parallel()
 	id, err := operationResourceID([]byte(`{"id":"op","target":{"id":"0193","resourceName":"ezgh:databases:us-west-1:o:p/dbb_123456789abc"}}`))
 	if err != nil || id != "dbb_123456789abc" {
 		t.Fatalf("%q %v", id, err)
@@ -311,6 +327,7 @@ func TestOperationResourceIDUsesResourceName(t *testing.T) {
 }
 
 func TestSchemasValidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, f := range Resources() {
 		if d := schemaOf(f()).Schema.ValidateImplementation(ctx); d.HasError() {
@@ -330,6 +347,7 @@ func TestSchemasValidate(t *testing.T) {
 }
 
 func TestDatabaseErrorsCarryMessageAndExtras(t *testing.T) {
+	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(409)
 		_, _ = w.Write([]byte(`{"error":{"code":"time_not_restorable","message":"That time isn't restorable","restorableRanges":[{"from":"2026-11-01T00:00:00.000Z","to":"2026-11-02T00:00:00.000Z"}]}}`))
@@ -355,6 +373,7 @@ func TestDatabaseErrorsCarryMessageAndExtras(t *testing.T) {
 
 // Users and logical databases keep no secret in state: nothing is sensitive, nothing holds a password.
 func TestChildrenHoldNoPassword(t *testing.T) {
+	t.Parallel()
 	for _, r := range []resource.Resource{&userResource{}, &logicalDatabaseResource{}} {
 		for name, a := range schemaOf(r).Schema.Attributes {
 			if strings.Contains(name, "password") || a.IsSensitive() {
@@ -366,6 +385,7 @@ func TestChildrenHoldNoPassword(t *testing.T) {
 
 // A missing user plans status available, so the plan is an in-place update.
 func TestMissingUserPlansAvailable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &userResource{}
 	m := userModel{LogicalDatabase: types.StringValue("shop"), Preset: types.StringValue("readWrite"), SecretID: types.StringValue("sec_222222222222")}
@@ -389,6 +409,7 @@ func TestMissingUserPlansAvailable(t *testing.T) {
 
 // A read that fails after the create succeeded warns, so the user isn't tainted and replaced.
 func TestUserCreateUnreadWarns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -418,6 +439,7 @@ func TestUserCreateUnreadWarns(t *testing.T) {
 
 // A create the API refuses (a name made in SQL) saves nothing, so there is nothing to destroy.
 func TestRefusedUserCreateSavesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(409)
@@ -436,6 +458,7 @@ func TestRefusedUserCreateSavesNothing(t *testing.T) {
 
 // A failed logical database plans a replacement: the API deletes a failed row at once.
 func TestFailedLogicalDatabasePlansReplace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := &logicalDatabaseResource{}
 	m := childFields{ID: types.StringValue("dbi_123456789abc/shop"), OrganizationID: types.StringValue("org_test"), ProjectID: types.StringValue("prj_test"), DatabaseID: types.StringValue("dbi_123456789abc"), Name: types.StringValue("shop"), Status: types.StringValue("failed"), FailureCode: types.StringValue("already_exists"), FailureMessage: types.StringValue("taken")}
@@ -450,7 +473,7 @@ func TestFailedLogicalDatabasePlansReplace(t *testing.T) {
 }
 
 func TestDatabaseDeleteWaitsOut(t *testing.T) {
-	deletePoll = time.Millisecond
+	t.Parallel()
 	ctx := context.Background()
 	deletes, gets := 0, 0
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -483,6 +506,7 @@ func TestDatabaseDeleteWaitsOut(t *testing.T) {
 
 // An IOPS change doesn't resend sizeGiB: the database may have grown since refresh.
 func TestDatabaseUpdateIOPSOmitsSize(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var body string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
