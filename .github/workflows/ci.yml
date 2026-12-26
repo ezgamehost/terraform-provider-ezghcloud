@@ -57,7 +57,8 @@ jobs:
               versioned=$HOME/terraform/$TERRAFORM_VERSION
               install -D "$installed/terraform" "$versioned/terraform"
               export PATH=${PATH//"$installed"/"$versioned"}
-              time go test -race -timeout 7m ./...
+              # The longest packages first, or they run on alone at the end.
+              go test -race -timeout 7m ./internal/services/{lake,databases,kubernetes,network} ./...
           - name: Vet
             run: nice go vet ./...
           - name: Format, release script validation
@@ -78,16 +79,8 @@ jobs:
               for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
                 GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 nice go build -o "$RUNNER_TEMP/provider-build" .
               done
-      - name: TEMP profile
-        env:
-          TF_ACC: '1'
-        run: |
-          cd internal/services/databases
-          go test -race -c -o /tmp/t.test .
-          for g in 100 800 off; do echo "GOGC=$g"; time GOGC=$g GOMEMLIMIT=3GiB /tmp/t.test -test.run TestAccDatabaseUserLifecycle -test.cpuprofile /tmp/$g.prof; done
-          go tool pprof -top -cum /tmp/t.test /tmp/800.prof 2>/dev/null | head -70
-          go tool pprof -top /tmp/t.test /tmp/800.prof 2>/dev/null | head -30
       - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: |
             ~/.cache/go-build
