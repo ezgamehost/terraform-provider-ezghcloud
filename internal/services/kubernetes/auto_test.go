@@ -17,7 +17,7 @@ import (
 )
 
 func TestAutoTimeoutAndStateFences(t *testing.T) {
-	t.Parallel()
+	// not parallel: the first read must finish within 300 ms
 	var calls atomic.Int32
 	var status atomic.Value
 	status.Store("degraded")
