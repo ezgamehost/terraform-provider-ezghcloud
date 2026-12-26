@@ -34,8 +34,9 @@ jobs:
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
-      # Go reuses a test result only if the files the test read keep their mtime, which a checkout
-      # resets: derive it from the content instead.
+      # Go reuses a test result only if the files and directories the test read keep their mtime,
+      # which a checkout resets: derive a file's from its content, and give directories a fixed one
+      # (Go compares the names in them too).
       - name: Content mtimes
         run: |
           git ls-files -sz | python3 -c '
@@ -43,7 +44,10 @@ jobs:
           for e in sys.stdin.buffer.read().split(b"\0")[:-1]:
               meta, path = e.split(b"\t", 1)
               t = int(meta.split()[1][:7], 16)
-              os.utime(path, (t, t), follow_symlinks=False)'
+              os.utime(path, (t, t), follow_symlinks=False)
+          for path, dirs, _ in os.walk("."):
+              if ".git" in dirs: dirs.remove(".git")
+              os.utime(path, (1, 1))'
       - parallel:
           - name: Unit and Terraform lifecycle tests
             env:
