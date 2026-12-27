@@ -11,7 +11,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -23,6 +25,7 @@ type vaultModel struct {
 	ResourceName         types.String `tfsdk:"resource_name"`
 	Name                 types.String `tfsdk:"name"`
 	Tags                 types.Map    `tfsdk:"tags"`
+	StorageTier          types.String `tfsdk:"storage_tier"`
 	S3                   *s3Model     `tfsdk:"s3"`
 	MinimumRetentionDays types.Int64  `tfsdk:"minimum_retention_days"`
 	KeepData             types.Bool   `tfsdk:"keep_data"`
@@ -39,10 +42,11 @@ type s3Model struct {
 	SecretAccessKeyVersion types.Int64  `tfsdk:"secret_access_key_version"`
 }
 type vaultView struct {
-	Slug, ResourceName, Name, Status string
-	Tags                             map[string]string
-	S3                               *struct{ Endpoint, Region, Bucket, AccessKeyID string }
-	Protection                       *struct{ MinimumRetentionDays int64 }
+	Slug, ResourceName, Name, Status, Kind string
+	StorageTier                            json.RawMessage
+	Tags                                   map[string]string
+	S3                                     *struct{ Endpoint, Region, Bucket, AccessKeyID string }
+	Protection                             *struct{ MinimumRetentionDays int64 }
 }
 
 type vaultResource struct{ client *client.Client }
@@ -62,6 +66,10 @@ func (*vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 		"resource_name":   computed("IAM resource name."),
 		"name":            schema.StringAttribute{Required: true, Description: "Vault name. Changes in place."},
 		"tags":            tagsAttribute(),
+		"storage_tier": schema.StringAttribute{Optional: true, Computed: true,
+			// Older state has no tier. Without refresh, the first update must be free to learn it.
+			PlanModifiers: []planmodifier.String{stringplanmodifier.UseNonNullStateForUnknown()},
+			Description:   "EZGH Object Storage tier, standard or economy. Omit to use standard on creation or keep an existing vault's tier. Cannot be set with s3. Changing the tier replaces the vault and deletes its recovery points."},
 		"s3": schema.SingleNestedAttribute{Optional: true, Description: "Your own bucket, tested before the vault is created: if the test fails, nothing is created. Left out, the vault is in EZGH Object Storage. Adding or removing it replaces the vault.", Attributes: map[string]schema.Attribute{
 			"endpoint":      required("The provider's endpoint, https://host, on port 443."),
 			"region":        required("The bucket's region, as the provider names it."),
@@ -82,11 +90,27 @@ func (r *vaultResource) Configure(_ context.Context, req resource.ConfigureReque
 	configure(req.ProviderData, &resp.Diagnostics, &r.client)
 }
 
+func validTier(tier string) bool { return tier == "standard" || tier == "economy" }
+
+func checkTier(d *diag.Diagnostics, tier types.String, s3 bool) {
+	if !known(tier) {
+		return
+	}
+	if s3 {
+		d.AddAttributeError(path.Root("storage_tier"), "Cannot set storage_tier with s3", "Remove storage_tier to use your own bucket.")
+	} else if !validTier(tier.ValueString()) {
+		d.AddAttributeError(path.Root("storage_tier"), "Invalid storage_tier", "Use standard or economy.")
+	}
+}
+
 func (*vaultResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var days types.Int64
 	var s3 types.Object
+	var tier types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("minimum_retention_days"), &days)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("s3"), &s3)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("storage_tier"), &tier)...)
+	checkTier(&resp.Diagnostics, tier, known(s3))
 	var keepData types.Bool
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("keep_data"), &keepData)...)
 	if keepData.ValueBool() && s3.IsNull() {
@@ -113,7 +137,19 @@ func checkProtection(d *diag.Diagnostics, id string, from, to types.Int64) {
 }
 
 func (*vaultResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() {
+	var tier types.String
+	var s3 types.Object
+	if !req.Plan.Raw.IsNull() {
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("storage_tier"), &tier)...)
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("s3"), &s3)...)
+		// The default belongs only to a new managed vault. Imports and updates keep their tier.
+		if tier.IsNull() && known(s3) {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("storage_tier"), types.StringNull())...)
+		} else if tier.IsNull() && s3.IsNull() && req.State.Raw.IsNull() {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("storage_tier"), "standard")...)
+		}
+	}
+	if req.State.Raw.IsNull() || resp.Diagnostics.HasError() {
 		return
 	}
 	var state vaultModel
@@ -131,17 +167,37 @@ func (*vaultResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanReq
 		warn()
 		return
 	}
+	if s3.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("s3"), "Unknown vault destination", "Resolve s3 before planning a change to an existing vault. Switching destinations replaces the vault.")
+		return
+	}
+	if tier.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("storage_tier"), "Unknown storage tier", "Resolve storage_tier before planning a change to an existing vault. A different tier replaces the vault.")
+		return
+	}
 	var days types.Int64
-	var s3 types.Object
 	var project types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("minimum_retention_days"), &days)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("s3"), &s3)...)
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("project_id"), &project)...)
 	moved := s3.IsNull() != (state.S3 == nil)
 	if moved {
 		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("s3"))
 	}
-	if moved || !project.Equal(state.ProjectID) {
+	if !moved && known(tier) && state.StorageTier.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("storage_tier"), "Vault storage tier missing from state",
+			"Run a plan with refresh enabled before choosing a tier for this vault. A different tier replaces the vault.")
+		return
+	}
+	changedTier := !moved && known(tier) && !tier.Equal(state.StorageTier)
+	if changedTier {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("storage_tier"))
+		resp.Diagnostics.AddAttributeWarning(path.Root("storage_tier"), "Changing the storage tier replaces the vault",
+			"Terraform can delete the old vault and its recovery points before the new vault is available. To keep them, create a separate vault and direct future backups to it.")
+	} else if tier.IsNull() && s3.IsNull() && !project.Equal(state.ProjectID) && state.StorageTier.ValueString() == "economy" {
+		resp.Diagnostics.AddAttributeWarning(path.Root("storage_tier"), "The replacement vault defaults to Standard",
+			"Changing project_id creates a new vault. Set storage_tier to economy to keep using Economy.")
+	}
+	if moved || changedTier || !project.Equal(state.ProjectID) {
 		warn() // a new vault: its protection is its own
 		return
 	}
@@ -171,6 +227,15 @@ func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, 
 	tags, d := stringMap(ctx, m.Tags)
 	resp.Diagnostics.Append(d...)
 	body := map[string]any{"name": m.Name.ValueString(), "kind": "ezgh", "tags": tags}
+	// The plan includes the default, but older APIs require an omitted tier to stay omitted.
+	var tier types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("storage_tier"), &tier)...)
+	checkTier(&resp.Diagnostics, tier, m.S3 != nil)
+	if tier.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("storage_tier"), "Unknown storage tier", "Resolve storage_tier before creating a vault.")
+	} else if known(tier) {
+		body["storageTier"] = tier.ValueString()
+	}
 	if !m.MinimumRetentionDays.IsNull() {
 		body["minimumRetentionDays"] = m.MinimumRetentionDays.ValueInt64()
 	}
@@ -220,8 +285,7 @@ func (r *vaultResource) read(ctx context.Context, m *vaultModel) error {
 	if err = out.Decode(&v); err != nil {
 		return err
 	}
-	m.fromAPI(ctx, v, r.client.OrganizationID)
-	return nil
+	return m.fromAPI(ctx, v, r.client.OrganizationID)
 }
 func (r *vaultResource) refresh(ctx context.Context, m *vaultModel, state *tfsdk.State, d *diag.Diagnostics) {
 	if err := r.read(ctx, m); err != nil {
@@ -231,8 +295,33 @@ func (r *vaultResource) refresh(ctx context.Context, m *vaultModel, state *tfsdk
 	d.Append(state.Set(ctx, m)...)
 }
 
+// A legacy managed response omits storageTier. Only external buckets can return an explicit null.
+func (v vaultView) tier() (types.String, error) {
+	if v.Kind == "s3" && v.S3 != nil && (v.StorageTier == nil || string(v.StorageTier) == "null") {
+		return types.StringNull(), nil
+	}
+	if v.Kind == "ezgh" && v.S3 == nil {
+		if v.StorageTier == nil {
+			return types.StringValue("standard"), nil
+		}
+		var tier string
+		if json.Unmarshal(v.StorageTier, &tier) == nil && validTier(tier) {
+			return types.StringValue(tier), nil
+		}
+	}
+	return types.StringNull(), errors.New("Backups returned an invalid vault kind or storage tier")
+}
+
 // fromAPI reads the vault. The API never returns the secret key, and its version is the configuration's.
-func (m *vaultModel) fromAPI(ctx context.Context, v vaultView, org string) {
+func (m *vaultModel) fromAPI(ctx context.Context, v vaultView, org string) error {
+	tier, err := v.tier()
+	if err != nil {
+		return err
+	}
+	if (known(m.StorageTier) && !m.StorageTier.Equal(tier)) || (m.S3 != nil && v.S3 == nil) {
+		return fmt.Errorf("Backups did not confirm the immutable storage tier for vault %s", m.ID.ValueString())
+	}
+	m.StorageTier = tier
 	m.ID, m.OrganizationID, m.ResourceName = types.StringValue(v.Slug), types.StringValue(org), types.StringValue(v.ResourceName)
 	m.Name, m.Tags, m.Status = types.StringValue(v.Name), mapValue(ctx, v.Tags), types.StringValue(v.Status)
 	version := types.Int64Null()
@@ -254,6 +343,7 @@ func (m *vaultModel) fromAPI(ctx context.Context, v vaultView, org string) {
 	if m.OperationTimeout.IsNull() {
 		m.OperationTimeout = types.StringValue(defaultTimeout)
 	}
+	return nil
 }
 
 func (r *vaultResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {

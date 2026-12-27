@@ -2,6 +2,7 @@ package backups
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,9 +76,40 @@ func TestWriteResendsWithTheSameKey(t *testing.T) {
 	}
 }
 
+func TestVaultReadStorageTier(t *testing.T) {
+	for _, tc := range []struct {
+		name, view, prior, want string
+		invalid                 bool
+	}{
+		{"legacy managed", `{"kind":"ezgh"}`, "", "standard", false},
+		{"legacy bucket", `{"kind":"s3","s3":{"bucket":"b"}}`, "", "", false},
+		{"managed import", `{"kind":"ezgh","storageTier":"economy"}`, "", "economy", false},
+		{"managed null", `{"kind":"ezgh","storageTier":null}`, "", "", true},
+		{"unknown", `{"kind":"ezgh","storageTier":"archive"}`, "", "", true},
+		{"tier on external bucket", `{"kind":"s3","s3":{"bucket":"b"},"storageTier":"standard"}`, "", "", true},
+		{"unconfirmed economy", `{"kind":"ezgh","storageTier":"standard"}`, "economy", "economy", true},
+		{"missing economy", `{"kind":"ezgh"}`, "economy", "economy", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var v vaultView
+			if err := json.Unmarshal([]byte(tc.view), &v); err != nil {
+				t.Fatal(err)
+			}
+			m := vaultModel{ID: types.StringValue("bkv_vvvvvvvvvvvv"), ProjectID: types.StringValue("prj_test")}
+			if tc.prior != "" {
+				m.StorageTier = types.StringValue(tc.prior)
+			}
+			err := m.fromAPI(t.Context(), v, "org_test")
+			if (err != nil) != tc.invalid || m.StorageTier.ValueString() != tc.want || m.StorageTier.IsNull() != (tc.want == "") {
+				t.Fatalf("tier = %s, error = %v", m.StorageTier, err)
+			}
+		})
+	}
+}
+
 // What a change really did is read back when its answer never came.
 func TestLostChangesAreReadBack(t *testing.T) {
-	const vault = `{"slug":"bkv_vvvvvvvvvvvv","name":"new","status":"available","tags":{},"s3":{"endpoint":"e","region":"r","bucket":"b","accessKeyId":"AKIA2"},"protection":{"minimumRetentionDays":30}}`
+	const vault = `{"slug":"bkv_vvvvvvvvvvvv","name":"new","status":"available","kind":"s3","tags":{},"s3":{"endpoint":"e","region":"r","bucket":"b","accessKeyId":"AKIA2"},"protection":{"minimumRetentionDays":30}}`
 	const plan = `{"slug":"bkp_pppppppppppp","name":"new","tags":{},"selection":{"resources":["vol_b","vol_a"]},"schedule":{"cron":"0 3 * * *","timeZone":"UTC"},"retention":{"days":7}}`
 	ctx := context.Background()
 	c := serve(t, 10*time.Second, func(w http.ResponseWriter, r *http.Request) {

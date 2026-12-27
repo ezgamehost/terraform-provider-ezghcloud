@@ -5,9 +5,22 @@ Terraform IDs are the slug (`bkv_`, `bkp_`); import takes `organization_id/proje
 
 Recovery points and restores are actions, so there is no resource for them: use the console, `ezgh backups` or the API.
 
+New vaults in EZGH Object Storage default to Standard. To choose a tier, set
+`storage_tier` to `"standard"` or `"economy"`. If Economy is unavailable,
+Terraform reports the error without retrying on Standard.
+Leave `storage_tier` out when using your own `s3` bucket.
+
+Changing tiers **replaces the vault and deletes its recovery points**. To keep them,
+create a second vault and direct future backups to it. Omitting `storage_tier` keeps
+the tier of an existing or imported vault, including Economy. Set it explicitly
+to keep Economy when creating a replacement for another reason.
+For an existing vault, Terraform must know whether you use `s3` and any explicit
+`storage_tier` value at plan time. Refresh older state before setting a tier explicitly.
+
 | Resource / field | Behavior |
 | --- | --- |
 | Vault `project_id`, every `s3` field but the credentials, adding or removing `s3` | Replace the vault |
+| Vault `storage_tier` | A different explicit tier replaces the vault. Older API responses without a tier read as Standard for managed vaults and null for `s3`. Refresh fails if the API cannot confirm a known tier. |
 | Vault create with `s3` | The API tests the bucket first: `vault_unreachable` fails the apply and nothing is created |
 | Vault `name`, `tags` | One `PATCH` in place |
 | Vault `s3.secret_access_key` | Write-only: read from the configuration, never in the plan or state. Sent at create, and when `access_key_id` or `secret_access_key_version` changes. After an import, the first apply sends it when `secret_access_key_version` is set |

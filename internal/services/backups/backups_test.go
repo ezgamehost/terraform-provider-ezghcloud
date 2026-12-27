@@ -17,6 +17,7 @@ import (
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/services/backups"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -44,6 +45,7 @@ type fakeAPI struct {
 	failOp  bool
 
 	unreachable bool
+	noEconomy   bool
 	busy        string
 	query       string // the last DELETE of the vault's
 	expires     bool   // a plan's change or deletion needs expireRecoveryPoints
@@ -97,11 +99,17 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && p == prefix+"vaults" && f.unreachable:
 		f.unreachable = false
 		refuse(409, "vault_unreachable", "The bucket refused the key.")
+	case r.Method == "POST" && p == prefix+"vaults" && f.noEconomy && body["storageTier"] == "economy":
+		refuse(409, "storage_tier_unavailable", "Economy storage isn't available for new vaults here")
 	case r.Method == "DELETE" && p == vault && f.busy != "":
 		answer(409, map[string]any{"error": map[string]any{"code": "operation_in_progress", "message": "The vault is still being created.", "operationId": f.busy}})
 		f.busy = ""
 	case r.Method == "POST" && p == prefix+"vaults":
 		v := map[string]any{"slug": vaultID, "resourceName": "ezgh:us-west-1:org_test:prj_test:" + vaultID, "name": body["name"], "tags": body["tags"], "kind": body["kind"], "status": "available", "s3": nil, "protection": nil}
+		// Leave it absent for legacy managed creates. Newer responses return the tier, or null for S3.
+		if tier, ok := body["storageTier"]; ok || body["kind"] == "s3" {
+			v["storageTier"] = tier
+		}
 		if s, ok := body["s3"].(map[string]any); ok {
 			s = maps.Clone(s)
 			delete(s, "secretAccessKey")
@@ -193,6 +201,42 @@ func TestBackupsServedOnlyInPreview(t *testing.T) {
 	}
 }
 
+// With -refresh=false, a rename can be the first operation on state from before storage_tier.
+// The plan must let the subsequent GET discover the tier, even when it is Economy.
+func TestVaultLegacyStateWithoutRefresh(t *testing.T) {
+	t.Setenv("EZGHCLOUD_PREVIEW_BACKUPS", "1")
+	server, err := factories["ezghcloud"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const typ = "ezghcloud_backups_vault"
+	view := func(name string) *tfprotov6.DynamicValue {
+		return &tfprotov6.DynamicValue{JSON: []byte(fmt.Sprintf(`{"id":"%s","project_id":"prj_test","name":%q,"tags":{}}`, vaultID, name))}
+	}
+	plan, err := server.PlanResourceChange(t.Context(), &tfprotov6.PlanResourceChangeRequest{
+		TypeName: typ, PriorState: view("main"), ProposedNewState: view("renamed"),
+		Config: &tfprotov6.DynamicValue{JSON: []byte(`{"project_id":"prj_test","name":"renamed"}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Diagnostics) > 0 || len(plan.RequiresReplace) > 0 {
+		t.Fatalf("unexpected diagnostics or replacement: %v, %v", plan.Diagnostics, plan.RequiresReplace)
+	}
+	value, err := plan.PlannedState.Unmarshal(schemas.ResourceSchemas[typ].ValueType())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]tftypes.Value
+	if err := value.As(&fields); err != nil || fields["storage_tier"].IsKnown() {
+		t.Fatalf("expected the storage tier to be known after apply, got %s, error %v", fields["storage_tier"], err)
+	}
+}
+
 // A protected vault's minimum retention goes up in place, never down or away, and a destroy the API
 // refuses leaves the vault in state.
 func TestAccProtectedVault(t *testing.T) {
@@ -202,7 +246,10 @@ func TestAccProtectedVault(t *testing.T) {
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: pb + protected(""), Check: resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr(r, "id", vaultID), resource.TestCheckNoResourceAttr(r, "minimum_retention_days"), resource.TestCheckNoResourceAttr(r, "s3"),
+			resource.TestCheckResourceAttr(r, "storage_tier", "standard"),
 			f.last("POST "+prefix+"vaults", 1, `{"name":"main","kind":"ezgh","tags":{}}`))},
+		{Config: pb + protected(`storage_tier = "standard"`), PlanOnly: true},
+		{PreConfig: func() { f.objects[vault]["storageTier"] = "standard" }, Config: pb + protected(""), PlanOnly: true},
 		{Config: pb + protected("minimum_retention_days = 30"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(r, plancheck.ResourceActionUpdate)}},
 			Check: f.last("POST "+vault+"/protect", 1, `{"minimumRetentionDays":30}`)},
 		{Config: pb + protected("minimum_retention_days = 60"), Check: f.last("POST "+vault+"/protect", 2, `{"minimumRetentionDays":60}`)},
@@ -218,6 +265,54 @@ func TestAccProtectedVault(t *testing.T) {
 		}
 		return nil
 	}})
+}
+
+func TestAccVaultStorageTier(t *testing.T) {
+	f, pb := start(t)
+	const r = "ezghcloud_backups_vault.main"
+	standard := pb + protected("storage_tier = \"standard\"\n  minimum_retention_days = 30")
+	economy := pb + protected(`storage_tier = "economy"`)
+	omitted := pb + protected("")
+	renamed := strings.Replace(omitted, `= "main"`, `= "renamed"`, 1)
+	unknown := pb + protected(`storage_tier = terraform_data.tier.output`) + `resource "terraform_data" "tier" { input = "standard" }`
+	unknownBucket := pb + protected(`storage_tier = "standard"
+  s3 = terraform_data.bucket.output`) + `resource "terraform_data" "bucket" {
+  input = { endpoint = "https://s3.example.com", region = "us-east-1", bucket = "acme", access_key_id = "AKIA1", secret_access_key = "hunter1" }
+}`
+	action := func(a plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(r, a)}}
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: pb + protected(`storage_tier = ""`), PlanOnly: true, ExpectError: regexp.MustCompile("Invalid storage_tier")},
+		{Config: pb + protected(`storage_tier = "hdd"`), PlanOnly: true, ExpectError: regexp.MustCompile("Invalid storage_tier")},
+		{Config: standard, Check: f.last("POST "+prefix+"vaults", 1, `{"name":"main","kind":"ezgh","tags":{},"storageTier":"standard","minimumRetentionDays":30}`)},
+		{Config: unknown, PlanOnly: true, ExpectError: regexp.MustCompile("Unknown storage tier")},
+		{Config: unknownBucket, PlanOnly: true, ExpectError: regexp.MustCompile("Unknown vault destination")},
+		// A different tier creates a new vault with its own protection window.
+		{Config: economy, ConfigPlanChecks: action(plancheck.ResourceActionReplace), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(r, "storage_tier", "economy"),
+			f.last("POST "+prefix+"vaults", 2, `{"name":"main","kind":"ezgh","tags":{},"storageTier":"economy"}`))},
+		{Config: omitted, ConfigPlanChecks: action(plancheck.ResourceActionNoop)},
+		{Config: renamed, ConfigPlanChecks: action(plancheck.ResourceActionUpdate), Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(r, "storage_tier", "economy"), f.last("PATCH "+vault, 1, `{"name":"renamed"}`))},
+		{Config: renamed, ResourceName: r, ImportState: true, ImportStateVerify: true, ImportStateId: "org_test/prj_test/" + vaultID, ImportStateVerifyIgnore: []string{"operation_id"}},
+		// A stale server must never turn an Economy refresh into a plan to replace the vault.
+		{PreConfig: func() { delete(f.objects[vault], "storageTier") }, Config: renamed, PlanOnly: true, ExpectError: regexp.MustCompile("(?i)storage tier")},
+		{PreConfig: func() { f.objects[vault]["storageTier"] = "economy" }, Config: renamed, PlanOnly: true},
+		{Config: strings.Replace(pb+bucket("offsite", "acme", "AKIA1", "hunter1", "1"), `"offsite" {`, `"main" {`, 1),
+			ConfigPlanChecks: action(plancheck.ResourceActionReplace), Check: resource.TestCheckNoResourceAttr(r, "storage_tier")},
+	}})
+}
+
+func TestAccEconomyUnavailable(t *testing.T) {
+	f, pb := start(t)
+	f.noEconomy = true
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: pb + protected(`storage_tier = "economy"`), ExpectError: regexp.MustCompile("storage_tier_unavailable")},
+	}})
+	if f.objects[vault] != nil || len(f.bodies["POST "+prefix+"vaults"]) != 1 {
+		t.Fatal("unavailable Economy must fail without falling back to Standard")
+	}
 }
 
 func bucket(name, bucket, key, secret, version string) string {
@@ -252,7 +347,10 @@ func TestAccS3Vault(t *testing.T) {
 	}
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: pb + strings.Replace(bucket("offsite", "acme", "AKIA1", "hunter1", "1"), "s3 = {", "minimum_retention_days = 3\n  s3 = {", 1), PlanOnly: true, ExpectError: regexp.MustCompile("Only a vault in EZGH Object Storage can be protected")},
+		{Config: pb + strings.Replace(bucket("offsite", "acme", "AKIA1", "hunter1", "1"), "s3 = {", "storage_tier = \"standard\"\n  s3 = {", 1), PlanOnly: true, ExpectError: regexp.MustCompile("storage_tier.*s3")},
+		{Config: pb + strings.Replace(bucket("offsite", "acme", "AKIA1", "hunter1", "1"), "s3 = {", "storage_tier = \"economy\"\n  s3 = {", 1), PlanOnly: true, ExpectError: regexp.MustCompile("storage_tier.*s3")},
 		{Config: pb + bucket("offsite", "acme", "AKIA1", "hunter1", "1"), Check: resource.ComposeAggregateTestCheckFunc(noSecret, resource.TestCheckNoResourceAttr(r, "s3.secret_access_key"),
+			resource.TestCheckNoResourceAttr(r, "storage_tier"),
 			f.last("POST "+prefix+"vaults", 1, `{"name":"offsite","kind":"s3","tags":{},"s3":{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"acme","accessKeyId":"AKIA1","secretAccessKey":"hunter1"}}`))},
 		{Config: pb + bucket("renamed", "acme", "AKIA1", "hunter1", "1"), ConfigPlanChecks: action(plancheck.ResourceActionUpdate), Check: f.last("PATCH "+vault, 1, `{"name":"renamed"}`)},
 		{Config: pb + bucket("renamed", "acme", "AKIA1", "hunter2", "2"), ConfigPlanChecks: action(plancheck.ResourceActionUpdate),
