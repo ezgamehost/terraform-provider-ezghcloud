@@ -1,0 +1,1 @@
+terraform import ezghcloud_vpc_private_zone_association.app org_xxxxxxxxxxxx/prj_bbbbbbbbbbbb/pza_xxxxxxxxxxxx

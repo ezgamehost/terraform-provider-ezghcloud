@@ -272,6 +272,13 @@ func (c *Client) List(ctx context.Context, service, path string) ([]map[string]a
 // caller's metadata projection. In particular, int64 versions never pass
 // through a float64 or a second JSON encoding.
 func ListAs[T any](ctx context.Context, c *Client, service, path string) ([]T, error) {
+	return ListNamed[T](ctx, c, service, path, "")
+}
+
+// ListNamed follows a list whose collection key can differ from its path
+// (for example, shared-private-zones returns privateZones). With a nonempty
+// key only that exact collection is accepted as authoritative.
+func ListNamed[T any](ctx context.Context, c *Client, service, path, key string) ([]T, error) {
 	var rows []T
 	seen := map[string]bool{}
 	for {
@@ -293,7 +300,14 @@ func ListAs[T any](ctx context.Context, c *Client, service, path string) ([]T, e
 		if _, ok := metadata["nextCursor"]; !ok {
 			return nil, errors.New("API list response omitted nextCursor")
 		}
-		if page.Items == nil {
+		if key != "" {
+			if err = json.Unmarshal(metadata[key], &page.Items); err != nil || page.Items == nil {
+				return nil, fmt.Errorf("API list response has invalid %s collection", key)
+			}
+			if page.NextCursor != nil && *page.NextCursor == "" {
+				return nil, errors.New("API list returned an empty pagination cursor")
+			}
+		} else if page.Items == nil {
 			u, _ := url.Parse(path)
 			collection := u.Path[strings.LastIndex(u.Path, "/")+1:]
 			parts := strings.Split(collection, "-")

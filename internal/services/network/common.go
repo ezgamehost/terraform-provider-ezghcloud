@@ -25,7 +25,14 @@ func Resources() []func() resource.Resource {
 		func() resource.Resource { return &networkGatewayResource{} }, func() resource.Resource { return &natGatewayResource{} }, func() resource.Resource { return &routeTableResource{} }}
 }
 func DataSources() []func() datasource.DataSource {
-	return []func() datasource.DataSource{func() datasource.DataSource { return &lookup{kind: "vpc"} }, func() datasource.DataSource { return &lookup{kind: "subnet"} }, func() datasource.DataSource { return &lookup{kind: "firewall"} }, func() datasource.DataSource { return &lookup{kind: "network_gateway"} }}
+	return []func() datasource.DataSource{
+		func() datasource.DataSource { return &lookup{kind: "vpc"} },
+		func() datasource.DataSource { return &lookup{kind: "subnet"} },
+		func() datasource.DataSource { return &lookup{kind: "firewall"} },
+		func() datasource.DataSource { return &lookup{kind: "network_gateway"} },
+		func() datasource.DataSource { return &managedNameLookup{kind: "network_interface"} },
+		func() datasource.DataSource { return &managedNameLookup{kind: "load_balancer"} },
+	}
 }
 
 func parseImport(raw, prefix string) (string, string, string, error) {

@@ -1,0 +1,1 @@
+terraform import ezghcloud_dns_private_zone_share.app org_xxxxxxxxxxxx/prj_aaaaaaaaaaaa/pzn_xxxxxxxxxxxx/prj_bbbbbbbbbbbb

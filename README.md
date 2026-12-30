@@ -28,13 +28,32 @@ registry.
 The provider covers projects, VPCs, network gateways, NAT gateways, route tables, subnets, firewalls, SSH keys,
 instances, volumes, databases with backups, branches, read replicas, connection pooling,
 IAM users and query budgets, caches with their users, and file systems with their mount targets
-and access points, Lake table buckets, namespaces and Iceberg tables, DNS zones and record sets,
+and access points, Lake table buckets, namespaces and Iceberg tables, public and private DNS zones and record sets,
+private zone shares and VPC associations,
 Web Certificates domain authorizations and certificates, Kubernetes clusters with their node groups, add-ons, access entries and pod
 identity associations, WAFs and their load balancer attachments, CDN distributions, plus IAM bots, groups, policies, memberships, policy
 attachments, API keys, invitations, and federation configuration, with import and
 lookup data sources where supported.
 
 See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-design.md).
+
+## Private DNS
+
+The [private DNS example](examples/private-dns) creates a zone, adds a record,
+shares the zone with a second project and associates the recipient's VPC.
+A private zone takes precedence over public answers for its domain, even for
+missing names. Choose a narrow domain and populate the records before association.
+Sharing and association do not grant network connectivity.
+
+Manage the [zone](docs/resources/dns_private_zone.md),
+[records](docs/resources/dns_private_record_set.md) and
+[share](docs/resources/dns_private_zone_share.md) in the owner project. Manage the
+[association](docs/resources/vpc_private_zone_association.md) in the VPC project.
+For independent configurations, look up an [owned zone](docs/data-sources/dns_private_zone.md)
+or a [shared zone](docs/data-sources/dns_shared_private_zone.md) by ID or domain.
+Use the [network interface](docs/data-sources/network_interface.md) and
+[load balancer](docs/data-sources/load_balancer.md) data sources to read their
+private DNS names when available.
 
 ## Kubernetes Auto Mode
 

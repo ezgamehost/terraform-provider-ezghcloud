@@ -1,0 +1,1 @@
+terraform import ezghcloud_dns_private_zone.corp org_xxxxxxxxxxxx/prj_aaaaaaaaaaaa/pzn_xxxxxxxxxxxx

@@ -23,10 +23,22 @@ const service = "dns"
 var zoneID = regexp.MustCompile(`^zon_[a-z0-9]{12}$`)
 
 func Resources() []func() resource.Resource {
-	return []func() resource.Resource{func() resource.Resource { return &zoneResource{} }, func() resource.Resource { return &recordSetResource{} }}
+	return []func() resource.Resource{
+		func() resource.Resource { return &zoneResource{} },
+		func() resource.Resource { return &recordSetResource{} },
+		func() resource.Resource { return &privateZoneResource{} },
+		func() resource.Resource { return &privateRecordResource{} },
+		func() resource.Resource { return &privateShareResource{} },
+		func() resource.Resource { return &associationResource{} },
+	}
 }
+
 func DataSources() []func() datasource.DataSource {
-	return []func() datasource.DataSource{func() datasource.DataSource { return &zoneDataSource{} }}
+	return []func() datasource.DataSource{
+		func() datasource.DataSource { return &zoneDataSource{} },
+		func() datasource.DataSource { return &privateZoneDataSource{} },
+		func() datasource.DataSource { return &sharedZoneDataSource{} },
+	}
 }
 
 func zonesPath(c *client.Client, project string, rest ...string) string {
