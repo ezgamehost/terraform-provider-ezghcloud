@@ -17,6 +17,7 @@ resource "ezghcloud_lake_table" "example" {
   project_id   = var.project_id
   namespace_id = ezghcloud_lake_namespace.example.id
   name         = "orders"
+  # format_version = 3 # Enable row lineage if your project and clients support v3.
 
   columns = [
     { name = "event_time", type = "timestamptz", required = true },
@@ -34,16 +35,18 @@ resource "ezghcloud_lake_table" "example" {
 
 ### Required
 
-- `columns` (Attributes List) 1 to 128 ordered columns. Only appending nullable columns is supported after creation. (see [below for nested schema](#nestedatt--columns))
+- `columns` (Attributes List) Ordered columns with up to 128 field IDs including nested fields, list elements, map keys and map values. Add nullable columns at the end. (see [below for nested schema](#nestedatt--columns))
 - `name` (String) Lowercase SQL identifier of 1 to 63 letters, digits or underscores, starting with a letter. Changing it requires replacement.
 - `namespace_id` (String) Lake namespace (lns_). Changing it requires replacement.
 - `project_id` (String) Prefixed project ID (prj_). Changing it requires replacement.
 
 ### Optional
 
+- `format_version` (Number) Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omission keeps an existing table's current version but defaults to v2 on creation, including replacement. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.
 - `history_hours` (Number) Snapshot retention in hours, 24 to 720. Lake starts at 24. Omit to keep the current value.
 - `operation_timeout` (String) Maximum wait per change, including the operation and subsequent reads. Defaults to 30m.
-- `partition_by_day` (String) Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit for an unpartitioned table. Changing it requires replacement.
+- `partition_by` (Attributes) One partition transform for an append table. Use partition_by_day for day partitioning. Omit both to leave the table unpartitioned. Changing it requires replacement. (see [below for nested schema](#nestedatt--partition_by))
+- `partition_by_day` (String) Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit when using partition_by. Changing it requires replacement.
 - `target_file_size_mib` (Number) Compaction target in MiB, 16 to 128. Lake starts at 128. Omit to keep the current value.
 - `write_policy` (Attributes) Immutable policy. Omit to append on creation or keep the existing policy on import. (see [below for nested schema](#nestedatt--write_policy))
 
@@ -71,11 +74,20 @@ resource "ezghcloud_lake_table" "example" {
 Required:
 
 - `name` (String) Unique lowercase SQL identifier, 1 to 63 characters.
-- `type` (String) string, boolean, int, long, double, date, timestamptz, or decimal(p,s) with precision 1 to 38 and scale 0 to p.
+- `type` (String) string, boolean, int, long, double, date, timestamptz, or decimal(p,s) with precision 1 to 38 and scale 0 to p. Nest up to four levels using struct<name:type,...>, list<type> and map<string,type> without spaces. Nested columns require the append policy.
 
 Optional:
 
 - `required` (Boolean) Require a non-null value. Defaults to false.
+
+
+<a id="nestedatt--partition_by"></a>
+### Nested Schema for `partition_by`
+
+Required:
+
+- `column` (String) Required top-level timestamptz column for time transforms, or required int, long or string column for buckets.
+- `transform` (String) year, month or hour in UTC, or bucket[N] with 1 to 1024 buckets.
 
 
 <a id="nestedatt--write_policy"></a>

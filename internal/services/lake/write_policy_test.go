@@ -61,11 +61,17 @@ func TestAccLakeMergeTable(t *testing.T) {
 	t.Parallel()
 	f, base := setup(t)
 	f.writePolicy = object{"mode": "merge", "key": []any{"id"}}
+	f.formatVersion = 3
 	cfg := strings.Replace(base, `{ name = "id", type = "long" }`, `{ name = "id", type = "long", required = true }`, 1)
 	cfg = strings.Replace(cfg, `partition_by_day = "ts"`, `write_policy = {mode = "merge", key = ["id"]}`, 1)
 	cfg = strings.Replace(cfg, `name = "orders"`, `name = "unpartitioned"`, 1)
+	v3 := strings.Replace(cfg, "history_hours = 72", "history_hours = 72\n  format_version = 3", 1)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: previewFactories(t), Steps: []resource.TestStep{
-		{Config: cfg, Check: resource.TestCheckResourceAttr(tableResource, "write_policy.key.0", "id")},
+		{Config: v3, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(tableResource, "write_policy.key.0", "id"),
+			resource.TestCheckResourceAttr(tableResource, "format_version", "3"),
+			resource.TestCheckResourceAttr("data."+tableResource, "format_version", "3"))},
+		{Config: v3, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
 		{Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 	}})
 }

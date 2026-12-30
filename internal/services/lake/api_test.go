@@ -6,12 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -193,10 +196,131 @@ func TestMaintenanceCompareAndSwap(t *testing.T) {
 	}
 }
 
+func TestRefreshIcebergTable(t *testing.T) {
+	t.Parallel()
+	const id = "ltb_444444444444"
+	b := identity{ID: types.StringValue(id), Org: types.StringValue(testOrg), Project: types.StringValue(testProject)}
+	v := record{ID: id, OrganizationID: testOrg, ProjectID: testProject, Name: "events", Region: "us-west-1",
+		ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active",
+		StorageMode: "managed", NamespaceID: "lns_555555555555", NamespaceName: "shop", TableBucketID: testBucket}
+	v.Columns = []column{
+		{Name: "details", Type: "struct<items:list<struct<sku:string>>,prices:map<string,decimal(12,2)>>", FieldID: 1},
+		{Name: "id", Type: "long", FieldID: 8, Required: true},
+		{Name: "ts", Type: "timestamptz", FieldID: 9, Required: true},
+	}
+	for _, parts := range [][]transform{nil, {{"id", "bucket[16]"}}, {{"ts", "year"}}, {{"ts", "hour"}}, {{"ts", "month"}}, {{"ts", "day"}}} {
+		v.PartitionBy = parts
+		if e := tableKind.validate(&v, &b); e != nil {
+			t.Errorf("refresh %v: %v", parts, e)
+		}
+	}
+	for _, parts := range [][]transform{{{"id", "bucket[0]"}}, {{"id", "bucket[1025]"}}, {{"id", "bucket[04]"}}, {{"id", "month"}}, {{"ts", "bucket[16]"}}, {{"ts", "truncate"}}, {{"ts", "day"}, {"id", "bucket[16]"}}} {
+		v.PartitionBy = parts
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid partition %v", parts)
+		}
+	}
+	v.PartitionBy = nil
+	for _, version := range []int64{0, 1, 4} {
+		v.FormatVersion = &version
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid Iceberg format %d", version)
+		}
+	}
+	v.FormatVersion = nil
+	for _, wrong := range []int64{0, 2, 7, 9} {
+		v.Columns[1].FieldID = wrong
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid field ID %d", wrong)
+		}
+	}
+}
+
+// Before the format attribute existed, upgraded state could contain a null
+// version with refresh disabled. The next apply must be free to discover it.
+func TestLakeFormatPlanLegacyState(t *testing.T) {
+	t.Parallel()
+	field := tableKind.attributes()["format_version"].(schema.Int64Attribute)
+	for _, previous := range []types.Int64{types.Int64Null(), types.Int64Value(3)} {
+		req := planmodifier.Int64Request{
+			State:      tfsdk.State{Raw: tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})},
+			StateValue: previous, ConfigValue: types.Int64Null(), PlanValue: types.Int64Unknown(),
+		}
+		resp := planmodifier.Int64Response{PlanValue: req.PlanValue}
+		for _, modifier := range field.PlanModifiers {
+			modifier.PlanModifyInt64(t.Context(), req, &resp)
+			req.PlanValue = resp.PlanValue
+		}
+		if resp.Diagnostics.HasError() || previous.IsNull() && !resp.PlanValue.IsUnknown() || !previous.IsNull() && !resp.PlanValue.Equal(previous) {
+			t.Errorf("prior format %s planned as %s: %v", previous, resp.PlanValue, resp.Diagnostics)
+		}
+	}
+}
+
+func TestLakeUpgradeDuringCreateProtectsAgainstStaleChanges(t *testing.T) {
+	t.Parallel()
+	const id = "ltb_aaaaaaaaaaaa"
+	p := client.ProjectPath(testOrg, testProject, "tables", id)
+	c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "GET" {
+			t.Errorf("unexpected mutation %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(409)
+			return
+		}
+		switch req.URL.Path {
+		case p:
+			version := int64(3)
+			_ = json.NewEncoder(w).Encode(record{
+				ID: id, Name: "events", OrganizationID: testOrg, ProjectID: testProject, Region: "us-west-1",
+				ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active", StorageMode: "managed",
+				TableBucketID: testBucket, NamespaceID: "lns_222222222222", NamespaceName: "app", FormatVersion: &version,
+				tableSchema: tableSchema{Columns: []column{{Name: "id", Type: "long", FieldID: 1}}},
+			})
+		case p + "/maintenance":
+			_ = json.NewEncoder(w).Encode(policy{History: 24, Target: 128})
+		default:
+			t.Errorf("unexpected read %s", req.URL.Path)
+		}
+	})
+	ctx := t.Context()
+	r := &catalogResource{kind: tableKind, client: c}
+	var schema resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schema)
+	state := tfsdk.State{Schema: schema.Schema}
+	m := &tableModel{}
+	m.ID, m.Org, m.Project = types.StringValue(id), types.StringValue(testOrg), types.StringValue(testProject)
+	m.FormatVersion = types.Int64Value(2)
+	var d diag.Diagnostics
+	r.finishCreate(ctx, m, &state, &d)
+	if d.HasError() || d.WarningsCount() != 1 || m.ID.ValueString() != id || m.FormatVersion.ValueInt64() != 2 {
+		t.Fatalf("completed create did not retain its plan and identity: %v", d)
+	}
+	m.History = types.Int64Value(96)
+	plan := tfsdk.Plan{Schema: schema.Schema}
+	if d := plan.Set(ctx, m); d.HasError() {
+		t.Fatal(d)
+	}
+	update := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{State: state, Plan: plan}, &update)
+	if !update.Diagnostics.HasError() || !strings.Contains(update.Diagnostics[0].Detail(), "format changed") || !update.State.Raw.Equal(state.Raw) {
+		t.Fatalf("stale update did not protect the upgraded table: %v", update.Diagnostics)
+	}
+	del := resource.DeleteResponse{State: state}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, &del)
+	if !del.Diagnostics.HasError() || !strings.Contains(del.Diagnostics[0].Detail(), "format changed") || !del.State.Raw.Equal(state.Raw) {
+		t.Fatalf("stale delete did not protect the upgraded table: %v", del.Diagnostics)
+	}
+	read := resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, &read)
+	if read.Diagnostics.HasError() || read.State.Get(ctx, m).HasError() || m.ID.ValueString() != id || m.FormatVersion.ValueInt64() != 3 {
+		t.Fatalf("refresh did not recover v3: %v", read.Diagnostics)
+	}
+}
+
 func TestSchemaChanges(t *testing.T) {
 	t.Parallel()
 	old := []column{{Name: "ts", Type: "timestamptz", Required: true, FieldID: 1}, {Name: "id", Type: "long", FieldID: 2}}
-	if err := validColumns(old, "ts"); err != nil {
+	if err := validateColumns(old, []transform{{"ts", "day"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	before := append([]column(nil), old...)
@@ -217,8 +341,31 @@ func TestSchemaChanges(t *testing.T) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if validColumns(old, "id") == nil || validColumns(old, "missing") == nil || validColumns(append(old, old[0]), "") == nil {
+	if validateColumns(old, []transform{{"id", "day"}}, true) == nil || validateColumns(old, []transform{{"missing", "day"}}, true) == nil || validateColumns(append(old, old[0]), nil, false) == nil {
 		t.Fatal("accepted invalid partition or duplicate column")
+	}
+}
+
+func TestNestedColumnBoundaries(t *testing.T) {
+	t.Parallel()
+	col := func(typ string) []column { return []column{{Name: "payload", Type: typ}} }
+	for _, bad := range []string{"struct<a:int,a:long>", "list<decimal(12,02)>", "struct<>", "map<int,long>", "list<list<list<list<list<int>>>>>", "list<int>,long"} {
+		if validateColumns(col(bad), nil, false) == nil {
+			t.Errorf("accepted invalid nested type %s", bad)
+		}
+	}
+	cols := col("list<map<string,list<struct<id:long>>>>")
+	if (writePolicy{Mode: "replaceAll"}).validate(cols, nil) == nil || validType(cols[0].Type) {
+		t.Fatal("accepted nested type in a pipeline")
+	}
+	for i := 0; i < 122; i++ {
+		cols = append(cols, column{Name: "x" + strconv.Itoa(i), Type: "int"})
+	}
+	if err := validateColumns(cols, nil, false); err != nil {
+		t.Fatalf("128 fields: %v", err)
+	}
+	if validateColumns(append(cols, column{Name: "extra", Type: "int"}), nil, false) == nil {
+		t.Fatal("accepted 129 field IDs")
 	}
 }
 

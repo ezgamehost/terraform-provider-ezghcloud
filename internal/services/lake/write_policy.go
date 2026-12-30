@@ -47,7 +47,21 @@ func addWriterSchema(a map[string]schema.Attribute) {
 	a["writer_generation"] = schema.Int64Attribute{Computed: true, Description: "Current writer generation."}
 }
 
-func (p writePolicy) validate(cols []column, partition string) error {
+func (p writePolicy) validate(cols []column, parts []transform) error {
+	partition := ""
+	if len(parts) > 0 {
+		if parts[0].Transform != "day" && p.Mode != "append" {
+			return errors.New("only append supports partition transforms other than day")
+		}
+		partition = parts[0].Column
+	}
+	if p.Mode != "append" {
+		for _, c := range cols {
+			if !validType(c.Type) {
+				return errors.New("nested columns require the append policy")
+			}
+		}
+	}
 	if p.Mode != "replaceDays" && p.DayColumn != "" {
 		return errors.New("day_column applies only to replaceDays")
 	}
@@ -99,9 +113,13 @@ func (t *tableModel) policy(ctx context.Context, cols []column, d *diag.Diagnost
 		}
 		d.Append(v.Key.ElementsAs(ctx, &p.Key, false)...)
 	}
+	parts, ready := t.partitions(d)
+	if !ready {
+		return p, false
+	}
 	if known(v.Day) && p.DayColumn == "" || known(v.Key) && len(p.Key) == 0 {
 		d.AddAttributeError(path.Root("write_policy"), "Invalid table write policy", "Omit unused day_column and key. Neither may be empty.")
-	} else if err := p.validate(cols, t.Partition.ValueString()); err != nil {
+	} else if err := p.validate(cols, parts); err != nil {
 		d.AddAttributeError(path.Root("write_policy"), "Invalid table write policy", err.Error()+".")
 	}
 	return p, !d.HasError()
@@ -114,7 +132,7 @@ func (t *tableModel) readWriter(ctx context.Context, v *record, d *diag.Diagnost
 	if v.WritePolicy != nil {
 		p = *v.WritePolicy
 		if status == "" || v.WriterGeneration < 0 || (v.WriterPipelineID != nil && !validID(*v.WriterPipelineID, "lpl")) ||
-			(status == "managed") != (v.WriterPipelineID != nil) || p.validate(v.Columns, v.day()) != nil {
+			(status == "managed") != (v.WriterPipelineID != nil) || p.validate(v.Columns, v.PartitionBy) != nil {
 			return errors.New("the Lake API returned an invalid table write policy or writer identity")
 		}
 	} else if status != "" || v.WriterPipelineID != nil || v.WriterGeneration != 0 {
@@ -148,7 +166,7 @@ func (v *record) writerReleased() bool {
 	if v.WritePolicy == nil {
 		return v.WriterStatus == "" && v.WriterGeneration == 0
 	}
-	if v.WritePolicy.validate(v.Columns, v.day()) != nil {
+	if v.WritePolicy.validate(v.Columns, v.PartitionBy) != nil {
 		return false
 	}
 	if v.WritePolicy.Mode == "append" {

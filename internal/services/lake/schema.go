@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -133,18 +134,30 @@ func (k kind) attributes() map[string]schema.Attribute {
 		a["namespace_id"] = schema.StringAttribute{Required: true, PlanModifiers: replace, Description: "Lake namespace (lns_). Changing it requires replacement."}
 		a["namespace_name"] = immutable("Namespace to use in qualified SQL names.")
 		a["table_uuid"] = immutable("Iceberg table UUID.")
+		a["format_version"] = schema.Int64Attribute{
+			Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseNonNullStateForUnknown()},
+			Description: "Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omission keeps an existing table's current version but defaults to v2 on creation, including replacement. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.",
+		}
 		a["storage_mode"] = immutable("Storage mode inherited from the table bucket.")
 		a["schema_id"] = schema.Int64Attribute{Computed: true, Description: "Current Iceberg schema ID."}
 		a["field_ids"] = schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Iceberg field IDs keyed by column name."}
 		a["columns"] = schema.ListNestedAttribute{
-			Required: true, Description: "1 to 128 ordered columns. Only appending nullable columns is supported after creation.",
+			Required: true, Description: "Ordered columns with up to 128 field IDs including nested fields, list elements, map keys and map values. Add nullable columns at the end.",
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"name":     schema.StringAttribute{Required: true, Description: "Unique lowercase SQL identifier, 1 to 63 characters."},
-				"type":     schema.StringAttribute{Required: true, Description: "string, boolean, int, long, double, date, timestamptz, or decimal(p,s) with precision 1 to 38 and scale 0 to p."},
+				"type":     schema.StringAttribute{Required: true, Description: "string, boolean, int, long, double, date, timestamptz, or decimal(p,s) with precision 1 to 38 and scale 0 to p. Nest up to four levels using struct<name:type,...>, list<type> and map<string,type> without spaces. Nested columns require the append policy."},
 				"required": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Require a non-null value. Defaults to false."},
 			}},
 		}
-		a["partition_by_day"] = schema.StringAttribute{Optional: true, PlanModifiers: replace, Description: "Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit for an unpartitioned table. Changing it requires replacement."}
+		a["partition_by_day"] = schema.StringAttribute{Optional: true, PlanModifiers: replace, Description: "Partition by the UTC day of this required timestamptz column, whose name may have at most 59 characters. Omit when using partition_by. Changing it requires replacement."}
+		a["partition_by"] = schema.SingleNestedAttribute{
+			Optional: true, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
+			Description: "One partition transform for an append table. Use partition_by_day for day partitioning. Omit both to leave the table unpartitioned. Changing it requires replacement.",
+			Attributes: map[string]schema.Attribute{
+				"column":    schema.StringAttribute{Required: true, Description: "Required top-level timestamptz column for time transforms, or required int, long or string column for buckets."},
+				"transform": schema.StringAttribute{Required: true, Description: "year, month or hour in UTC, or bucket[N] with 1 to 1024 buckets."},
+			},
+		}
 		a["history_hours"] = schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}, Description: "Snapshot retention in hours, 24 to 720. Lake starts at 24. Omit to keep the current value."}
 		a["target_file_size_mib"] = schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}, Description: "Compaction target in MiB, 16 to 128. Lake starts at 128. Omit to keep the current value."}
 		addWriterSchema(a)
@@ -173,11 +186,15 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 		case "region":
 			description = "Lake region."
 		case "partition_by_day":
-			description = "Timestamp column for UTC day partitioning, or null for an unpartitioned table."
+			description = "UTC day partition column, or null when using a different partition layout."
+		case "partition_by":
+			description = "Column and transform for year, month, hour or bucket partitions. Null for day and unpartitioned tables."
 		case "target_file_size_mib":
 			description = "Current target file size in MiB."
 		case "history_hours":
 			description = "Current snapshot retention in hours."
+		case "format_version":
+			description = "Iceberg table format version."
 		}
 		switch t := field.GetType().(type) {
 		case types.ObjectType:

@@ -43,11 +43,13 @@ type object = map[string]any
 // objects and UUIDs in operations. No call to Object Storage belongs here.
 type fixture struct {
 	sync.Mutex
-	objects          map[string]object
-	mutations        []string
-	count            int
-	refusePolicyOnce bool
-	writePolicy      object
+	objects              map[string]object
+	mutations            []string
+	count                int
+	refusePolicyOnce     bool
+	formatVersion        int
+	upgradeOnMaintenance bool
+	writePolicy          object
 }
 
 func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +116,13 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(201, o)
 	case "POST " + root + "/tables":
 		want := 4
+		if f.formatVersion != 0 {
+			want++
+			if body["formatVersion"] != float64(f.formatVersion) {
+				bad()
+				return
+			}
+		}
 		if f.writePolicy != nil {
 			want++
 		}
@@ -126,6 +135,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if body["name"] == "unpartitioned" {
 			partitions = []any{}
 		}
+		if body["name"] == "nested" {
+			partitions = []any{object{"column": "id", "transform": "bucket[16]"}}
+		}
 		if !ok || len(cols) != 2 || !reflect.DeepEqual(body["partitionBy"], partitions) {
 			bad()
 			return
@@ -136,6 +148,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			c.(object)["fieldId"] = i + 1
+			if body["name"] == "nested" && i == 1 {
+				c.(object)["fieldId"] = 8
+			}
 		}
 		o := create(tableID)
 		if f.writePolicy != nil {
@@ -147,6 +162,11 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			o["writerStatus"], o["writerPipelineId"], o["writerGeneration"] = "unmaintained", nil, 1
 		}
 		o["columns"], o["partitionBy"], o["schemaId"] = cols, body["partitionBy"], 0
+		if f.formatVersion != 0 {
+			o["formatVersion"] = f.formatVersion
+		} else if body["name"] == "nested" {
+			o["formatVersion"] = 2
+		}
 		o["namespaceId"], o["namespaceName"], o["tableBucketId"] = namespaceID, "app", bucketID
 		o["tableUuid"], o["storageMode"] = "019c4d97-0c33-71de-8f8a-aadd299a22fb", f.objects[bucket]["storageMode"]
 		o["metadataRevision"], o["snapshotId"] = 1, nil
@@ -159,11 +179,15 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "PUT " + table + "/schema":
 		o := f.objects[table]
 		cols, ok := body["columns"].([]any)
-		if !ok || len(cols) != 3 || r.Header.Get("If-Match") != `"current-schema"` || len(body) != 1 || cols[0].(object)["fieldId"] != float64(1) || cols[1].(object)["fieldId"] != float64(2) || cols[2].(object)["fieldId"] != nil || cols[2].(object)["required"] != false {
+		second := 2
+		if o["name"] == "nested" {
+			second = 8
+		}
+		if !ok || len(cols) != 3 || r.Header.Get("If-Match") != `"current-schema"` || len(body) != 1 || cols[0].(object)["fieldId"] != float64(1) || cols[1].(object)["fieldId"] != float64(second) || cols[2].(object)["fieldId"] != nil || cols[2].(object)["required"] != false {
 			bad()
 			return
 		}
-		cols[2].(object)["fieldId"] = 3
+		cols[2].(object)["fieldId"] = second + 1
 		o["columns"], o["schemaId"] = cols, 1
 		accepted(o, "Table", "UpdateTableSchema")
 	case "PUT " + table + "/maintenance":
@@ -177,6 +201,10 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.objects[p] = body
+		if f.upgradeOnMaintenance {
+			f.objects[table]["formatVersion"] = 3
+			f.upgradeOnMaintenance = false
+		}
 		write(200, body)
 	case "DELETE " + table, "POST " + table + "/detach":
 		o := f.objects[table]
@@ -283,6 +311,97 @@ const (
 	tableResource     = "ezghcloud_lake_table.orders"
 )
 
+func TestAccLakePartitionCollisionBeforeReplace(t *testing.T) {
+	t.Parallel()
+	f, cfg := setup(t)
+	cfg = strings.Replace(cfg, `name = "id"`, `name = "ts_month"`, 1)
+	bad := strings.Replace(cfg, `partition_by_day = "ts"`, `partition_by = { column = "ts", transform = "month" }`, 1)
+	collision := regexp.MustCompile("conflicts with the generated partition name")
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: bad, PlanOnly: true, ExpectError: collision},
+		{Config: cfg},
+		{Config: bad, PlanOnly: true, ExpectError: collision},
+		{Config: cfg, PreConfig: func() {
+			f.Lock()
+			defer f.Unlock()
+			if strings.Contains(strings.Join(f.mutations, "\n"), "DELETE ") {
+				t.Fatal("invalid replacement deleted the old table")
+			}
+		}, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+	}})
+}
+
+func TestAccLakeNestedLifecycle(t *testing.T) {
+	t.Parallel()
+	_, cfg := setup(t)
+	cfg = strings.NewReplacer(
+		`name = "orders"`, `name = "nested"`,
+		`name = "ts", type = "timestamptz"`, `name = "details", type = "struct<items:list<struct<sku:string>>,prices:map<string,decimal(12,2)>>"`,
+		`name = "id", type = "long"`, `name = "id", type = "long", required = true`,
+		`partition_by_day = "ts"`, `partition_by = { column = "id", transform = "bucket[16]" }`,
+	).Replace(cfg)
+	added := strings.Replace(cfg, "  ]", `    { name = "labels", type = "map<string,string>" },
+  ]`, 1)
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(tableResource, "partition_by.transform", "bucket[16]"),
+			resource.TestCheckResourceAttr(tableResource, "field_ids.id", "8"),
+			resource.TestCheckResourceAttr("data."+tableResource, "partition_by.column", "id"),
+			resource.TestCheckResourceAttr("data."+tableResource, "format_version", "2"))},
+		{Config: added, Check: resource.TestCheckResourceAttr(tableResource, "field_ids.labels", "9")},
+		{Config: added, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+		{Config: added, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+	}})
+}
+
+func TestAccLakeTableFormatVersion(t *testing.T) {
+	t.Parallel()
+	f, base := setup(t)
+	f.formatVersion = 2
+	withVersion := func(version string) string {
+		return strings.Replace(base, "history_hours = 72", "history_hours = 72\n  format_version = "+version, 1)
+	}
+	v2, v3 := withVersion("2"), withVersion("3")
+	rename := func(config string) string {
+		return strings.Replace(config, `name = "orders"`, `name = "new_orders"`, 1)
+	}
+	unknown := withVersion("terraform_data.format.output") + `
+resource "terraform_data" "format" { input = 2 }
+`
+	checkVersion := func(version string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(tableResource, "format_version", version),
+			resource.TestCheckResourceAttr("data."+tableResource, "format_version", version))
+	}
+	empty := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: withVersion("1"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
+		{Config: withVersion("4"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
+		{Config: v2, Check: checkVersion("2")},
+		{Config: v3, PlanOnly: true, ExpectError: regexp.MustCompile("upgrade-format-version")},
+		// Upgrade outside Terraform after preflight, during an unrelated
+		// change. The completed write must still match its known plan.
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 84", 1), PreConfig: func() {
+			f.Lock()
+			defer f.Unlock()
+			f.upgradeOnMaintenance = true
+		}, Check: resource.TestCheckResourceAttr(tableResource, "history_hours", "84")},
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 84", 1), ConfigPlanChecks: empty, Check: checkVersion("3")},
+		{Config: v2, PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
+		{Config: rename(v2), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
+		{Config: rename(unknown), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)unknown Iceberg format")},
+		{Config: strings.Replace(v3, "history_hours = 72", "history_hours = 84", 1), ConfigPlanChecks: empty},
+		{Config: base, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 96", 1), Check: checkVersion("3")},
+	}})
+	f.Lock()
+	defer f.Unlock()
+	want := []string{"POST /table-buckets", "POST /namespaces", "POST /tables", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "DELETE /tables/" + tableID, "DELETE /namespaces/" + namespaceID, "DELETE /table-buckets/" + bucketID}
+	if !reflect.DeepEqual(f.mutations, want) {
+		t.Fatalf("unexpected Lake changes: %v", f.mutations)
+	}
+}
+
 func TestAccLakeLifecycle(t *testing.T) {
 	t.Parallel()
 	f, cfg := setup(t)
@@ -299,6 +418,8 @@ func TestAccLakeLifecycle(t *testing.T) {
 				resource.TestCheckResourceAttr("data."+bucketResource, "name", "events"),
 				resource.TestCheckResourceAttr("data."+namespaceResource, "table_bucket_id", bucketID),
 				resource.TestCheckResourceAttr("data."+tableResource, "namespace_id", namespaceID),
+				resource.TestCheckResourceAttr(tableResource, "format_version", "2"),
+				resource.TestCheckResourceAttr("data."+tableResource, "format_version", "2"),
 				resource.TestCheckResourceAttr(tableResource, "target_file_size_mib", "128"),
 				resource.TestCheckResourceAttr(tableResource, "history_hours", "72"),
 				resource.TestCheckResourceAttr(tableResource, "columns.1.required", "false"),
@@ -407,6 +528,10 @@ func TestAccLakeValidation(t *testing.T) {
 		{`name = "app"`, `name = "temp"`, "reserved by SQL"},
 		{`partition_by_day = "ts"`, `partition_by_day = "id"`, "required timestamptz"},
 		{`history_hours = 72`, `history_hours = 23`, "24 to 720 hours"},
+		{`partition_by_day = "ts"`, `partition_by_day = "ts"
+  partition_by = { column = "ts", transform = "month" }`, "Conflicting partition settings"},
+		{`partition_by_day = "ts"`, `partition_by = { column = "ts", transform = "day" }`, "Use partition_by_day"},
+		{`partition_by_day = "ts"`, `partition_by = { column = "ts", transform = "bucket[1]" }`, "required int, long or string"},
 	} {
 		steps = append(steps, resource.TestStep{Config: strings.Replace(cfg, bad.from, bad.to, 1), PlanOnly: true, ExpectError: regexp.MustCompile(bad.why)})
 	}

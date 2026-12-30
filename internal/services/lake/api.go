@@ -44,6 +44,7 @@ type record struct {
 	StorageMode, NamespaceID, NamespaceName, TableBucketID            string
 	BucketID, BucketName, TableUUID, SnapshotID                       *string
 	MetadataRevision                                                  int64
+	FormatVersion                                                     *int64
 	WritePolicy                                                       *writePolicy
 	WriterPipelineID                                                  *string
 	WriterStatus                                                      string
@@ -52,6 +53,13 @@ type record struct {
 	connectionView
 	pipelineView
 	BlockingCode *string
+}
+
+func (v *record) tableFormat() int64 {
+	if v.FormatVersion == nil {
+		return 2 // Older Lake deployments only supported v2.
+	}
+	return *v.FormatVersion
 }
 
 func (b identity) item(c *client.Client, k kind, parts ...string) string {
@@ -88,28 +96,17 @@ func (k kind) validate(v *record, b *identity) error {
 		}
 	}
 	if k == tableKind {
+		if !validFormatVersion(v.tableFormat()) {
+			return errors.New("the Lake API returned an unsupported Iceberg format version")
+		}
 		if !validID(v.NamespaceID, "lns") || !namePattern.MatchString(v.NamespaceName) {
 			return errors.New("the Lake API omitted the parent namespace")
 		}
-		if len(v.PartitionBy) > 1 || len(v.PartitionBy) == 1 && (v.PartitionBy[0].Transform != "day" || v.PartitionBy[0].Column == "") {
-			return errors.New("the Lake API returned an unsupported partition transform")
-		}
-		if err := validColumns(v.Columns, v.day()); err != nil {
+		if err := validateColumns(v.Columns, v.PartitionBy, true); err != nil {
 			return fmt.Errorf("invalid Lake schema: %w", err)
-		}
-		for i, col := range v.Columns {
-			if col.FieldID != int64(i+1) {
-				return errors.New("the Lake API returned missing or inconsistent field IDs")
-			}
 		}
 	}
 	return nil
-}
-func (v *record) day() string {
-	if len(v.PartitionBy) == 0 {
-		return ""
-	}
-	return v.PartitionBy[0].Column
 }
 
 // Confirm an exact resource 404 separately from authorization hiding or a

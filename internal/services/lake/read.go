@@ -91,11 +91,9 @@ func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Dia
 		t.NamespaceID = types.StringValue(v.NamespaceID)
 		t.NamespaceName = types.StringValue(v.NamespaceName)
 		t.TableUUID = types.StringPointerValue(v.TableUUID)
+		t.FormatVersion = types.Int64Value(v.tableFormat())
 		t.SchemaID = types.Int64Value(v.SchemaID)
-		t.Partition = types.StringNull()
-		if day := v.day(); day != "" {
-			t.Partition = types.StringValue(day)
-		}
+		t.readPartition(v.PartitionBy)
 		cols := make([]columnModel, len(v.Columns))
 		ids := make(map[string]int64, len(cols))
 		for i, col := range v.Columns {
@@ -156,9 +154,17 @@ func (r *catalogResource) refresh(ctx context.Context, m model, s *tfsdk.State, 
 		d.AddError("Lake change not active", "Resource "+b.ID.ValueString()+" reports "+v.Status+". Refresh it before proceeding.")
 		return
 	}
+	table, updating := m.(*tableModel)
+	var planned types.Int64
+	if updating && !allowMissing {
+		planned = table.FormatVersion
+	}
 	if err = fill(ctx, r.client, m, v, d); err != nil {
 		report(d, err)
 		return
+	}
+	if updating && !allowMissing {
+		table.reconcileFormat(planned, d)
 	}
 	if !d.HasError() {
 		d.Append(s.Set(ctx, m)...)
