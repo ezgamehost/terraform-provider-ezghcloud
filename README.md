@@ -10,15 +10,15 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.24.0"
+      version = "~> 0.25.0"
     }
   }
 }
 ```
 
 Run `terraform init` or `tofu init` in the configuration directory. The
-[database](examples/databases), [Lake](examples/lake), [Lake Pipelines](examples/lake-pipelines) and [Warehouse](examples/warehouse)
-examples use this source.
+[database](examples/databases), [Lake](examples/lake), [Lake Pipelines](examples/lake-pipelines), [Warehouse](examples/warehouse),
+and [private DNS](examples/private-dns) examples use this source.
 Existing workspaces
 should keep their current source address until any state migration is planned.
 For local examples that use the shorthand `ezgamehost/ezghcloud`, use the
@@ -39,8 +39,9 @@ See the [provider design](docs/superpowers/specs/2026-11-01-terraform-provider-d
 
 ## Private DNS
 
-The [private DNS example](examples/private-dns) creates a zone, adds a record,
-shares the zone with a second project and associates the recipient's VPC.
+Provider v0.25.0 adds support for private DNS. The [example](examples/private-dns)
+creates a zone, adds a record, shares the zone with a second project and
+associates the recipient's VPC.
 A private zone takes precedence over public answers for its domain, even for
 missing names. Choose a narrow domain and populate the records before association.
 Sharing and association do not grant network connectivity.
