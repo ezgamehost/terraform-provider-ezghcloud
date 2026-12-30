@@ -75,7 +75,14 @@ func (f *privateFixture) serve(w http.ResponseWriter, r *http.Request) {
 	operation := func(status string, code int) {
 		w.Header().Set("Location", dnsBase+"/operations/"+dnsOp)
 		w.Header().Set("Retry-After", "0")
-		send(code, map[string]any{"id": dnsOp, "status": status, "target": map[string]any{"id": "01990000-0000-7000-8000-000000000002", "type": "PrivateZoneAssociation", "resourceName": f.target}})
+		targetType, opType := "PrivateZoneAssociation", "AssociatePrivateZone"
+		switch f.waiting {
+		case "delete":
+			opType = "DeletePrivateZoneAssociation"
+		case "revoke":
+			targetType, opType = "PrivateZone", "UnsharePrivateZone"
+		}
+		send(code, map[string]any{"id": dnsOp, "type": opType, "status": status, "target": map[string]any{"id": "01990000-0000-7000-8000-000000000002", "type": targetType, "resourceName": f.target}})
 	}
 	start := func(action, target string) {
 		if f.waiting != "" {
@@ -186,8 +193,8 @@ func (f *privateFixture) serve(w http.ResponseWriter, r *http.Request) {
 		default:
 			f.t.Error("unexpected operation poll")
 		}
-		f.waiting = ""
 		operation("succeeded", 200)
+		f.waiting = ""
 	case "GET " + dnsVPCPath + "/network-interfaces/eni_000000000001":
 		send(200, map[string]any{"slug": "eni_000000000001", "vpc": dnsVPC, "privateDnsName": "eni-000000000001.vpc-000000000001.us-west-1.ezgh.internal", "instanceDnsName": "ins-000000000001.vpc-000000000001.us-west-1.ezgh.internal"})
 	case "GET " + dnsVPCPath + "/load-balancers/lbr_000000000001":

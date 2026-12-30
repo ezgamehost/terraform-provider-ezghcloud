@@ -2,8 +2,10 @@ package dns
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -39,7 +41,7 @@ func (m *privateShareModel) load(c *client.Client, v privateShareView, d *diag.D
 func (m privateShareModel) find(ctx context.Context, c *client.Client) (*privateShareView, error) {
 	shares, err := client.ListNamed[privateShareView](ctx, c, service, m.collection(c), "shares")
 	if err != nil {
-		return nil, err
+		return nil, verifyZoneAbsent(ctx, c, m.ProjectID.ValueString(), m.ZoneID.ValueString(), err)
 	}
 	for _, s := range shares {
 		if !scopedID(s.Project, "prj") {
@@ -123,17 +125,25 @@ func (r *privateShareResource) Delete(ctx context.Context, req resource.DeleteRe
 			return
 		}
 	}
+	// A subsequent destroy uses a new key. DNS identifies the withdrawal
+	// already in progress for this grant in the conflict response.
+	var op client.AcceptedOperation
+	var conflict *client.Error
+	switch {
+	case err == nil:
+		op, err = res.Accepted()
+	case errors.As(err, &conflict) && conflict.StatusCode == http.StatusConflict && conflict.Code == "operation_in_progress":
+		var id string
+		if json.Unmarshal(conflict.Details["operationId"], &id) == nil && id != "" {
+			op, err = r.client.GetOperation(ctx, service, id)
+		}
+	}
 	if err != nil {
 		apiError(&resp.Diagnostics, err)
 		return
 	}
-	op, err := res.Accepted()
-	if err != nil {
-		apiError(&resp.Diagnostics, err)
-		return
-	}
-	if op.Slug() != m.ZoneID.ValueString() {
-		resp.Diagnostics.AddError("Unexpected withdrawal target", fmt.Sprintf("Operation %s did not target the requested zone.", op.ID))
+	if op.Type != "UnsharePrivateZone" || op.Target.Type != "PrivateZone" || op.Slug() != m.ZoneID.ValueString() {
+		resp.Diagnostics.AddError("Unexpected withdrawal target", fmt.Sprintf("Operation %s is not a share withdrawal on the requested zone.", op.ID))
 		return
 	}
 	r.wait(ctx, service, op, &resp.Diagnostics)

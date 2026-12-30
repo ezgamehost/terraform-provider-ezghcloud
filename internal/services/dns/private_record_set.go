@@ -90,7 +90,9 @@ var recordsETag = regexp.MustCompile(`^"[^"[:cntrl:] ]+"$`)
 // The signed cursor belongs to one revision. Never infer absence from a
 // partial page, a mismatched ETag, a missing envelope field or a repeated cursor.
 func (m privateRecordModel) find(ctx context.Context, c *client.Client) (*recordSetView, string, error) {
-	base := privatePath(c, m.ProjectID.ValueString(), m.ZoneID.ValueString(), "records")
+	// Each Terraform resource scans independently. Use the largest page
+	// supported by DNS on the first request and every cursor continuation.
+	base := privatePath(c, m.ProjectID.ValueString(), m.ZoneID.ValueString(), "records") + "?limit=100"
 	p, tag := base, ""
 	seen := map[string]bool{}
 	for {
@@ -129,7 +131,7 @@ func (m privateRecordModel) find(ctx context.Context, c *client.Client) (*record
 			return nil, "", errors.New("empty or repeated private DNS records cursor")
 		}
 		seen[*cursor] = true
-		p = base + "?cursor=" + url.QueryEscape(*cursor)
+		p = base + "&cursor=" + url.QueryEscape(*cursor)
 	}
 }
 
@@ -198,6 +200,12 @@ func (r *privateRecordResource) change(ctx context.Context, prior, plan *private
 	}
 	for attempt := 0; ; attempt++ {
 		current, tag, err := m.find(ctx, r.client)
+		var e *client.Error
+		if attempt == 0 && errors.As(err, &e) && e.StatusCode == http.StatusBadRequest && e.Code == "invalid_cursor" {
+			// A new revision invalidates the signed cursor. Restart at page
+			// one with the same single retry budget as an If-Match conflict.
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -211,7 +219,6 @@ func (r *privateRecordResource) change(ctx context.Context, prior, plan *private
 		}
 		res, err := r.client.DoWithHeaders(ctx, service, "POST", privatePath(r.client, m.ProjectID.ValueString(), zone, "records", "changes"),
 			map[string]any{"changes": []any{change}}, http.Header{"If-Match": {tag}})
-		var e *client.Error
 		if attempt == 0 && errors.As(err, &e) && e.StatusCode == http.StatusPreconditionFailed {
 			// An unrelated update can move the revision. Check the exact
 			// planned prior state again before using a fresh ETag once.
@@ -256,8 +263,10 @@ func (r *privateRecordResource) Read(ctx context.Context, req resource.ReadReque
 	}
 	record, _, err := m.find(ctx, r.client)
 	if err != nil {
-		apiError(&resp.Diagnostics, err)
-		return
+		if check := verifyZoneAbsent(ctx, r.client, m.ProjectID.ValueString(), m.ZoneID.ValueString(), err); check != nil {
+			apiError(&resp.Diagnostics, check)
+			return
+		}
 	}
 	if record == nil {
 		resp.State.RemoveResource(ctx)
@@ -292,8 +301,11 @@ func (r *privateRecordResource) Delete(ctx context.Context, req resource.DeleteR
 	if !r.ready(&resp.Diagnostics, m.OrganizationID) {
 		return
 	}
+	// A zone may disappear before the scan or before the conditional write.
 	if err := r.change(ctx, &m, nil); err != nil {
-		apiError(&resp.Diagnostics, err)
+		if check := verifyZoneAbsent(ctx, r.client, m.ProjectID.ValueString(), m.ZoneID.ValueString(), err); check != nil {
+			apiError(&resp.Diagnostics, check)
+		}
 	}
 }
 func (r *privateRecordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

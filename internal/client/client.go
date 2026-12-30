@@ -169,8 +169,9 @@ func (c *Client) DoWithHeaders(ctx context.Context, service, method, path string
 			}
 			req.Header[k] = values
 		}
-		// A lost answer is resent only when the server can dedupe it: reads, or a POST carrying its key.
-		resend := attempt < 3 && (method == http.MethodGet || method == http.MethodHead || (method == http.MethodPost && req.Header.Get("Idempotency-Key") != ""))
+		// Only retry reads and writes whose endpoint can replay the original key.
+		keyed := (method == http.MethodPost || method == http.MethodDelete) && req.Header.Get("Idempotency-Key") != ""
+		resend := attempt < 3 && (method == http.MethodGet || method == http.MethodHead || keyed)
 		raw, err := c.http.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -223,8 +224,7 @@ func (c *Client) DoWithHeaders(ctx context.Context, service, method, path string
 				}
 			}
 		}
-		safe := method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
-		if !safe || attempt == 3 || (raw.StatusCode != 429 && raw.StatusCode != 503 && apiErr.Code != "idempotency_in_progress") || apiErr.Code == "quota_exceeded" {
+		if !resend || (raw.StatusCode != 429 && raw.StatusCode != 503 && apiErr.Code != "idempotency_in_progress") || apiErr.Code == "quota_exceeded" {
 			return nil, apiErr
 		}
 		delay := retryDelay(raw.Header, time.Duration(attempt+1)*time.Second)

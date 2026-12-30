@@ -125,19 +125,28 @@ func isMissing(err error) bool {
 }
 
 // A 404 can also mean the endpoint is disabled or the project is hidden.
-// Only a successfully read parent collection can confirm absence.
-func collectionMissing[T any](ctx context.Context, c *client.Client, svc, path, key, id string, slug func(T) string) (bool, error) {
-	items, err := client.ListNamed[T](ctx, c, svc, path, key)
+// Return nil only when every page of the named collection confirms absence.
+func collectionMissing(ctx context.Context, c *client.Client, svc, path, key, id string) error {
+	items, err := client.ListNamed[struct{ Slug string }](ctx, c, svc, path, key)
 	if err != nil {
-		return false, fmt.Errorf("cannot confirm absence of %s: %w", id, err)
+		return fmt.Errorf("cannot confirm absence of %s: %w", id, err)
 	}
 	prefix, _, _ := strings.Cut(id, "_")
 	for _, item := range items {
-		if !scopedID(slug(item), prefix) || slug(item) == id {
-			return false, fmt.Errorf("the parent list did not confirm absence of %s", id)
+		if !scopedID(item.Slug, prefix) || item.Slug == id {
+			return fmt.Errorf("the parent list did not confirm absence of %s", id)
 		}
 	}
-	return true, nil
+	return nil
+}
+
+// Deleting a zone also removes its children. A 404 on its records or shares
+// is conclusive only if the project still answers and no longer lists the zone.
+func verifyZoneAbsent(ctx context.Context, c *client.Client, project, zone string, err error) error {
+	if !isMissing(err) {
+		return err
+	}
+	return collectionMissing(ctx, c, service, privatePath(c, project), "privateZones", zone)
 }
 
 func (r *privateResource) wait(ctx context.Context, service string, op client.AcceptedOperation, d *diag.Diagnostics) bool {

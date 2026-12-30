@@ -117,15 +117,11 @@ func (r *privateZoneResource) Create(ctx context.Context, req resource.CreateReq
 }
 
 func (r *privateZoneResource) missing(ctx context.Context, m privateZoneModel, err error, d *diag.Diagnostics) bool {
-	if isMissing(err) {
-		ok, check := collectionMissing(ctx, r.client, service, privatePath(r.client, m.ProjectID.ValueString()), "privateZones", m.ID.ValueString(), func(v privateZoneView) string { return v.Slug })
-		if ok {
-			return true
-		}
-		err = check
+	if check := verifyZoneAbsent(ctx, r.client, m.ProjectID.ValueString(), m.ID.ValueString(), err); check != nil {
+		apiError(d, check)
+		return false
 	}
-	apiError(d, err)
-	return false
+	return true
 }
 
 func (r *privateZoneResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {

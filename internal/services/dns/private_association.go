@@ -60,7 +60,13 @@ func (m associationModel) missing(ctx context.Context, c *client.Client, err err
 	if !isMissing(err) || !known(m.VPCID) {
 		return false, err
 	}
-	return collectionMissing(ctx, c, networkService, m.collection(c), "associations", m.ID.ValueString(), func(v associationView) string { return v.Slug })
+	check := collectionMissing(ctx, c, networkService, m.collection(c), "associations", m.ID.ValueString())
+	if isMissing(check) {
+		// Network removes the association collection when its VPC is gone.
+		vpcs := client.ProjectPath(c.OrganizationID, m.ProjectID.ValueString(), "vpcs")
+		check = collectionMissing(ctx, c, networkService, vpcs, "vpcs", m.VPCID.ValueString())
+	}
+	return check == nil, check
 }
 
 type associationResource struct{ privateResource }
