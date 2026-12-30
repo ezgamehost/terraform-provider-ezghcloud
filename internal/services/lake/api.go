@@ -43,7 +43,8 @@ type record struct {
 	ID, OrganizationID, ProjectID, Name, Region, ResourceName, Status string
 	StorageMode, NamespaceID, NamespaceName, TableBucketID            string
 	BucketID, BucketName, TableUUID, SnapshotID                       *string
-	MetadataRevision, FormatVersion                                   int64
+	MetadataRevision                                                  int64
+	FormatVersion                                                     *int64
 	WritePolicy                                                       *writePolicy
 	WriterPipelineID                                                  *string
 	WriterStatus                                                      string
@@ -52,6 +53,13 @@ type record struct {
 	connectionView
 	pipelineView
 	BlockingCode *string
+}
+
+func (v *record) tableFormat() int64 {
+	if v.FormatVersion == nil {
+		return 2 // Older Lake deployments only supported v2.
+	}
+	return *v.FormatVersion
 }
 
 func (b identity) item(c *client.Client, k kind, parts ...string) string {
@@ -88,6 +96,9 @@ func (k kind) validate(v *record, b *identity) error {
 		}
 	}
 	if k == tableKind {
+		if !validFormatVersion(v.tableFormat()) {
+			return errors.New("the Lake API returned an unsupported Iceberg format version")
+		}
 		if !validID(v.NamespaceID, "lns") || !namePattern.MatchString(v.NamespaceName) {
 			return errors.New("the Lake API omitted the parent namespace")
 		}

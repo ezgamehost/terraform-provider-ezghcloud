@@ -91,6 +91,7 @@ func fill(ctx context.Context, c *client.Client, m model, v *record, d *diag.Dia
 		t.NamespaceID = types.StringValue(v.NamespaceID)
 		t.NamespaceName = types.StringValue(v.NamespaceName)
 		t.TableUUID = types.StringPointerValue(v.TableUUID)
+		t.FormatVersion = types.Int64Value(v.tableFormat())
 		t.SchemaID = types.Int64Value(v.SchemaID)
 		t.readPartition(v.PartitionBy)
 		cols := make([]columnModel, len(v.Columns))
@@ -218,7 +219,7 @@ func (l *catalogLookup) Read(ctx context.Context, req datasource.ReadRequest, re
 	case *pipelineModel:
 		d.Append(resp.State.Set(ctx, t.pipelineFields)...)
 	case *tableModel:
-		d.Append(resp.State.Set(ctx, tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision), types.Int64Value(max(v.FormatVersion, 2))})...)
+		d.Append(resp.State.Set(ctx, tableLookup{t.tableFields, types.StringPointerValue(v.SnapshotID), types.Int64Value(v.MetadataRevision)})...)
 	case *bucketModel:
 		d.Append(resp.State.Set(ctx, t.bucketFields)...)
 	case *namespaceModel:

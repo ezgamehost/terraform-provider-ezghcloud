@@ -33,6 +33,13 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 	case *namespaceModel:
 		body["tableBucketId"] = v.TableBucketID.ValueString()
 	case *tableModel:
+		if known(v.FormatVersion) {
+			if !validFormatVersion(v.FormatVersion.ValueInt64()) {
+				d.AddAttributeError(path.Root("format_version"), "Invalid Lake configuration", "Choose Iceberg format version 2 or 3.")
+				return nil
+			}
+			body["formatVersion"] = v.FormatVersion.ValueInt64()
+		}
 		cols, ok := columns(ctx, v.Columns, d)
 		if !ok {
 			d.AddError("Unknown Lake columns", "The complete schema must be known when creating a table.")
@@ -139,10 +146,10 @@ func (r *catalogResource) Create(ctx context.Context, req resource.CreateRequest
 func (r *catalogResource) finishCreate(ctx context.Context, m model, state *tfsdk.State, d *diag.Diagnostics) {
 	b := m.base()
 	b.Status = types.StringValue("active")
-	var history, target types.Int64
+	var history, target, format types.Int64
 	table, isTable := m.(*tableModel)
 	if isTable {
-		history, target = table.History, table.Target
+		history, target, format = table.History, table.Target, table.FormatVersion
 		if err := r.maintenance(ctx, table, nil); err != nil {
 			d.AddWarning("Lake table created, maintenance unconfirmed", fmt.Sprintf("Table %s was created. Run a new plan with refresh to reconcile maintenance in place. %v", b.ID.ValueString(), err))
 		}
@@ -165,6 +172,10 @@ func (r *catalogResource) finishCreate(ctx context.Context, m model, state *tfsd
 		}
 		if known(target) {
 			table.Target = target
+		}
+		if known(format) && !format.Equal(table.FormatVersion) {
+			d.AddWarning("Lake table created with a different Iceberg format", fmt.Sprintf("Table %s reports v%d. Refresh and reconcile format_version before proceeding.", b.ID.ValueString(), table.FormatVersion.ValueInt64()))
+			table.FormatVersion = format
 		}
 	}
 	savePending(ctx, state, m, d)
@@ -285,6 +296,7 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	table, old := plan.(*tableModel), prior.(*tableModel)
+	checkFormatChange(table, old, d)
 	checkWriter(table, old, false, d)
 	if d.HasError() {
 		return
@@ -349,6 +361,10 @@ func (r *catalogResource) Delete(ctx context.Context, req resource.DeleteRequest
 		event = "DeletePipelineConnection"
 	}
 	if t, ok := m.(*tableModel); ok {
+		if known(t.FormatVersion) && t.FormatVersion.ValueInt64() != v.tableFormat() {
+			report(d, errors.New("the Iceberg format changed after planning, refresh and review the table before deletion"))
+			return
+		}
 		if !v.writerReleased() {
 			report(d, errors.New("cannot confirm that the table is free of pipeline writers, remove any binding explicitly before destroying the table"))
 			return

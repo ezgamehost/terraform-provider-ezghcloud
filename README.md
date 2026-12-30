@@ -175,6 +175,19 @@ existing EZGH Object Storage bucket instead. Choose the storage mode before
 creating the table. Changing it requires replacement. Use a prefixed project
 ID (`prj_`) in both the configuration and import command.
 
+Lake creates Iceberg v2 tables by default. Set `format_version = 3` on a
+new [table](docs/resources/lake_table.md) for row lineage if v3 is enabled
+for your project and supported by your readers and writers. You can choose
+either version with a pipeline write policy. Pipeline definitions keep
+`"formatVersion": 1`.
+
+Omit `format_version` to keep the current version on import or refresh.
+Terraform reports the version on the resource and data source. To upgrade
+an existing v2 table, make an explicit Iceberg `upgrade-format-version`
+commit, then remove the setting or set it to 3 and run a fresh plan.
+The upgrade is permanent. A conflicting setting stops the plan without
+replacing the table.
+
 Append nullable columns at the end of `columns` and adjust maintenance in
 place. Use the API or CLI for ingestion and queries. The provider keeps
 table definitions in state and never fetches rows or file credentials.

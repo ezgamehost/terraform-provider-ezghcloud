@@ -14,9 +14,10 @@ when an identifier changes form.
 | Table bucket, `region`, `storage_mode`, `bucket_id` | Replace. Customer mode attaches a compatible, existing EZGH Object Storage bucket. Revocation surfaces in status. Terraform never restores access automatically. |
 | Namespace, `table_bucket_id` | Replace. |
 | Table, `namespace_id`, `partition_by_day`, `partition_by` | Replace. Day tables retain their original state shape. Use `partition_by` for year, month, hour or bucket transforms. Omit both settings for an unpartitioned table. |
+| Table, `format_version` | Optional on creation, 2 or 3. Omission sends no field and Lake defaults to v2. Import and refresh read the current format, including after an external Iceberg upgrade. A conflicting setting blocks the plan. |
 | Table, `columns` | Create in order, then append nullable columns in place. Refuse drops, renames, type changes, required additions and reordering. Preserve assigned field IDs, including gaps between top-level IDs for nested fields. |
 | Table, `history_hours`, `target_file_size_mib` | Change in place. Omitted values keep the current settings. Lake starts at 24 hours and 128 MiB. |
-| Table data source, `snapshot_id`, `metadata_revision`, `format_version` | Read only. Publishing events or upgrading the format does not change a managed resource's desired configuration. Older responses imply v2. |
+| Table data source, `snapshot_id`, `metadata_revision`, `format_version` | Read only. Older table responses without a format version imply v2 on both the data source and resource. |
 | Table bucket and table, `operation_timeout` | Local wait bound. The resource keeps the assigned ID and operation ID if the wait is interrupted. |
 
 Nested columns and partitions other than day require the append policy.

@@ -219,11 +219,68 @@ func TestRefreshIcebergTable(t *testing.T) {
 		}
 	}
 	v.PartitionBy = nil
+	for _, version := range []int64{0, 1, 4} {
+		v.FormatVersion = &version
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid Iceberg format %d", version)
+		}
+	}
+	v.FormatVersion = nil
 	for _, wrong := range []int64{0, 2, 7, 9} {
 		v.Columns[1].FieldID = wrong
 		if tableKind.validate(&v, &b) == nil {
 			t.Errorf("accepted invalid field ID %d", wrong)
 		}
+	}
+}
+
+func TestLakeUpgradeDuringCreateKeepsIdentityAndBlocksStaleDelete(t *testing.T) {
+	t.Parallel()
+	const id = "ltb_aaaaaaaaaaaa"
+	p := client.ProjectPath(testOrg, testProject, "tables", id)
+	c := fixtureClient(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "GET" {
+			t.Errorf("unexpected mutation %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(409)
+			return
+		}
+		switch req.URL.Path {
+		case p:
+			version := int64(3)
+			_ = json.NewEncoder(w).Encode(record{
+				ID: id, Name: "events", OrganizationID: testOrg, ProjectID: testProject, Region: "us-west-1",
+				ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active", StorageMode: "managed",
+				TableBucketID: testBucket, NamespaceID: "lns_222222222222", NamespaceName: "app", FormatVersion: &version,
+				tableSchema: tableSchema{Columns: []column{{Name: "id", Type: "long", FieldID: 1}}},
+			})
+		case p + "/maintenance":
+			_ = json.NewEncoder(w).Encode(policy{History: 24, Target: 128})
+		default:
+			t.Errorf("unexpected read %s", req.URL.Path)
+		}
+	})
+	ctx := t.Context()
+	r := &catalogResource{kind: tableKind, client: c}
+	var schema resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schema)
+	state := tfsdk.State{Schema: schema.Schema}
+	m := &tableModel{}
+	m.ID, m.Org, m.Project = types.StringValue(id), types.StringValue(testOrg), types.StringValue(testProject)
+	m.FormatVersion = types.Int64Value(2)
+	var d diag.Diagnostics
+	r.finishCreate(ctx, m, &state, &d)
+	if d.HasError() || d.WarningsCount() != 1 || m.ID.ValueString() != id || m.FormatVersion.ValueInt64() != 2 {
+		t.Fatalf("completed create did not retain its plan and identity: %v", d)
+	}
+	del := resource.DeleteResponse{State: state}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, &del)
+	if !del.Diagnostics.HasError() || !strings.Contains(del.Diagnostics[0].Detail(), "format changed") || !del.State.Raw.Equal(state.Raw) {
+		t.Fatalf("stale delete did not protect the upgraded table: %v", del.Diagnostics)
+	}
+	read := resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, &read)
+	if read.Diagnostics.HasError() || read.State.Get(ctx, m).HasError() || m.ID.ValueString() != id || m.FormatVersion.ValueInt64() != 3 {
+		t.Fatalf("refresh did not recover v3: %v", read.Diagnostics)
 	}
 }
 

@@ -134,6 +134,10 @@ func (k kind) attributes() map[string]schema.Attribute {
 		a["namespace_id"] = schema.StringAttribute{Required: true, PlanModifiers: replace, Description: "Lake namespace (lns_). Changing it requires replacement."}
 		a["namespace_name"] = immutable("Namespace to use in qualified SQL names.")
 		a["table_uuid"] = immutable("Iceberg table UUID.")
+		a["format_version"] = schema.Int64Attribute{
+			Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			Description: "Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omit to use v2 on creation or keep an existing table's current version. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.",
+		}
 		a["storage_mode"] = immutable("Storage mode inherited from the table bucket.")
 		a["schema_id"] = schema.Int64Attribute{Computed: true, Description: "Current Iceberg schema ID."}
 		a["field_ids"] = schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Iceberg field IDs keyed by column name."}
@@ -189,6 +193,8 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 			description = "Current target file size in MiB."
 		case "history_hours":
 			description = "Current snapshot retention in hours."
+		case "format_version":
+			description = "Iceberg table format version."
 		}
 		switch t := field.GetType().(type) {
 		case types.ObjectType:
@@ -213,7 +219,6 @@ func (d *catalogLookup) Schema(_ context.Context, _ datasource.SchemaRequest, re
 		}
 	}
 	if d.kind == tableKind {
-		a["format_version"] = lookup.Int64Attribute{Computed: true, Description: "Iceberg table format version."}
 		a["snapshot_id"] = lookup.StringAttribute{Computed: true, Description: "Current Iceberg snapshot ID as a decimal string, or null on an empty table."}
 		a["metadata_revision"] = lookup.Int64Attribute{Computed: true, Description: "Current metadata revision."}
 	}

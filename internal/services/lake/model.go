@@ -51,6 +51,7 @@ type tableFields struct {
 	NamespaceName types.String `tfsdk:"namespace_name"`
 	TableBucketID types.String `tfsdk:"table_bucket_id"`
 	TableUUID     types.String `tfsdk:"table_uuid"`
+	FormatVersion types.Int64  `tfsdk:"format_version"`
 	Mode          types.String `tfsdk:"storage_mode"`
 	SchemaID      types.Int64  `tfsdk:"schema_id"`
 	FieldIDs      types.Map    `tfsdk:"field_ids"`
@@ -68,7 +69,6 @@ type tableLookup struct {
 	tableFields
 	SnapshotID       types.String `tfsdk:"snapshot_id"`
 	MetadataRevision types.Int64  `tfsdk:"metadata_revision"`
-	FormatVersion    types.Int64  `tfsdk:"format_version"`
 }
 
 type model interface{ base() *identity }
@@ -247,6 +247,9 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 			invalid("name", "This namespace name is reserved by SQL.")
 		}
 	case *tableModel:
+		if known(v.FormatVersion) && !validFormatVersion(v.FormatVersion.ValueInt64()) {
+			invalid("format_version", "Choose Iceberg format version 2 or 3.")
+		}
 		if known(v.NamespaceID) && !validID(v.NamespaceID.ValueString(), "lns") {
 			invalid("namespace_id", "Use a Lake namespace ID (lns_).")
 		}
@@ -295,6 +298,12 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	}
 	fresh := creating || !plan.Project.Equal(old.Project) || !plan.NamespaceID.Equal(old.NamespaceID) || !plan.Name.Equal(old.Name) || !plan.Partition.Equal(old.Partition) || !plan.PartitionBy.Equal(old.PartitionBy)
 	if !creating {
+		// Terraform can delete the original before resolving a replacement's
+		// inputs. Check the format while the original is still in state.
+		if fresh && plan.FormatVersion.IsUnknown() {
+			d.AddAttributeError(path.Root("format_version"), "Unknown Iceberg format", "Resolve format_version before replacing the table, or omit it to use the default for a new table.")
+		}
+		checkFormatChange(plan, old, d)
 		checkWriter(plan, old, fresh, d)
 	}
 	if d.HasError() {
@@ -314,7 +323,7 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	// other computed values unknown. Only restore them on an actual no-op.
 	if plan.Columns.Equal(old.Columns) && plan.History.Equal(old.History) &&
 		plan.Target.Equal(old.Target) && plan.Timeout.Equal(old.Timeout) &&
-		plan.WritePolicy.Equal(old.WritePolicy) {
+		plan.WritePolicy.Equal(old.WritePolicy) && plan.FormatVersion.Equal(old.FormatVersion) {
 		resp.Plan.Raw = req.State.Raw.Copy()
 		return
 	}

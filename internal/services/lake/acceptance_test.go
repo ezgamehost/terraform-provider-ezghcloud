@@ -47,6 +47,7 @@ type fixture struct {
 	mutations        []string
 	count            int
 	refusePolicyOnce bool
+	formatVersion    int
 	writePolicy      object
 }
 
@@ -114,6 +115,13 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(201, o)
 	case "POST " + root + "/tables":
 		want := 4
+		if f.formatVersion != 0 {
+			want++
+			if body["formatVersion"] != float64(f.formatVersion) {
+				bad()
+				return
+			}
+		}
 		if f.writePolicy != nil {
 			want++
 		}
@@ -153,7 +161,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			o["writerStatus"], o["writerPipelineId"], o["writerGeneration"] = "unmaintained", nil, 1
 		}
 		o["columns"], o["partitionBy"], o["schemaId"] = cols, body["partitionBy"], 0
-		if body["name"] == "nested" {
+		if f.formatVersion != 0 {
+			o["formatVersion"] = f.formatVersion
+		} else if body["name"] == "nested" {
 			o["formatVersion"] = 2
 		}
 		o["namespaceId"], o["namespaceName"], o["tableBucketId"] = namespaceID, "app", bucketID
@@ -339,6 +349,51 @@ func TestAccLakeNestedLifecycle(t *testing.T) {
 	}})
 }
 
+func TestAccLakeTableFormatVersion(t *testing.T) {
+	t.Parallel()
+	f, base := setup(t)
+	f.formatVersion = 2
+	withVersion := func(version string) string {
+		return strings.Replace(base, "history_hours = 72", "history_hours = 72\n  format_version = "+version, 1)
+	}
+	v2, v3 := withVersion("2"), withVersion("3")
+	rename := func(config string) string {
+		return strings.Replace(config, `name = "orders"`, `name = "new_orders"`, 1)
+	}
+	unknown := withVersion("terraform_data.format.output") + `
+resource "terraform_data" "format" { input = 2 }
+`
+	checkVersion := func(version string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(tableResource, "format_version", version),
+			resource.TestCheckResourceAttr("data."+tableResource, "format_version", version))
+	}
+	empty := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+		{Config: withVersion("1"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
+		{Config: withVersion("4"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
+		{Config: v2, Check: checkVersion("2")},
+		{Config: v3, PlanOnly: true, ExpectError: regexp.MustCompile("upgrade-format-version")},
+		{Config: base, ConfigPlanChecks: empty, PreConfig: func() {
+			f.Lock()
+			defer f.Unlock()
+			f.objects[table]["formatVersion"] = 3 // Explicit Iceberg upgrade outside Terraform.
+		}, Check: checkVersion("3")},
+		{Config: v2, PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
+		{Config: rename(v2), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
+		{Config: rename(unknown), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)unknown Iceberg format")},
+		{Config: v3, ConfigPlanChecks: empty},
+		{Config: base, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 96", 1), Check: checkVersion("3")},
+	}})
+	f.Lock()
+	defer f.Unlock()
+	want := []string{"POST /table-buckets", "POST /namespaces", "POST /tables", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "DELETE /tables/" + tableID, "DELETE /namespaces/" + namespaceID, "DELETE /table-buckets/" + bucketID}
+	if !reflect.DeepEqual(f.mutations, want) {
+		t.Fatalf("unexpected Lake changes: %v", f.mutations)
+	}
+}
+
 func TestAccLakeLifecycle(t *testing.T) {
 	t.Parallel()
 	f, cfg := setup(t)
@@ -355,6 +410,8 @@ func TestAccLakeLifecycle(t *testing.T) {
 				resource.TestCheckResourceAttr("data."+bucketResource, "name", "events"),
 				resource.TestCheckResourceAttr("data."+namespaceResource, "table_bucket_id", bucketID),
 				resource.TestCheckResourceAttr("data."+tableResource, "namespace_id", namespaceID),
+				resource.TestCheckResourceAttr(tableResource, "format_version", "2"),
+				resource.TestCheckResourceAttr("data."+tableResource, "format_version", "2"),
 				resource.TestCheckResourceAttr(tableResource, "target_file_size_mib", "128"),
 				resource.TestCheckResourceAttr(tableResource, "history_hours", "72"),
 				resource.TestCheckResourceAttr(tableResource, "columns.1.required", "false"),

@@ -12,6 +12,25 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
+func validFormatVersion(version int64) bool { return version == 2 || version == 3 }
+
+// A format upgrade is an explicit, irreversible Iceberg transaction. Never
+// turn a difference into an implicit replacement, even alongside other edits.
+func checkFormatChange(plan, old *tableModel, d *diag.Diagnostics) {
+	if !known(plan.FormatVersion) || plan.FormatVersion.Equal(old.FormatVersion) {
+		return
+	}
+	detail := "Refresh the table to read its current format before setting format_version."
+	if known(old.FormatVersion) {
+		if old.FormatVersion.ValueInt64() == 3 {
+			detail = "Iceberg v3 tables cannot be downgraded. Omit format_version or set it to 3."
+		} else {
+			detail = "To upgrade an existing v2 table to v3, use a separate Iceberg upgrade-format-version commit, then refresh. Otherwise omit format_version or keep it at 2."
+		}
+	}
+	d.AddAttributeError(path.Root("format_version"), "Iceberg format can only be selected at creation", detail)
+}
+
 // Counts include the containing field. Only top-level IDs are visible to
 // Terraform. A map key and value each have an ID, as does a list element.
 type typeCursor struct {
