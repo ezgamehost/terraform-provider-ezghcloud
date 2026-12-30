@@ -154,9 +154,17 @@ func (r *catalogResource) refresh(ctx context.Context, m model, s *tfsdk.State, 
 		d.AddError("Lake change not active", "Resource "+b.ID.ValueString()+" reports "+v.Status+". Refresh it before proceeding.")
 		return
 	}
+	table, updating := m.(*tableModel)
+	var planned types.Int64
+	if updating && !allowMissing {
+		planned = table.FormatVersion
+	}
 	if err = fill(ctx, r.client, m, v, d); err != nil {
 		report(d, err)
 		return
+	}
+	if updating && !allowMissing {
+		table.reconcileFormat(planned, d)
 	}
 	if !d.HasError() {
 		d.Append(s.Set(ctx, m)...)

@@ -303,6 +303,13 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		if fresh && plan.FormatVersion.IsUnknown() {
 			d.AddAttributeError(path.Root("format_version"), "Unknown Iceberg format", "Resolve format_version before replacing the table, or omit it to use the default for a new table.")
 		}
+		if fresh && old.FormatVersion.ValueInt64() == 3 {
+			var configured types.Int64
+			d.Append(req.Config.GetAttribute(ctx, path.Root("format_version"), &configured)...)
+			if configured.IsNull() && !d.HasError() {
+				d.AddAttributeWarning(path.Root("format_version"), "Replacement defaults to Iceberg v2", "Set format_version = 3 to keep row lineage on the new table. Omitting it uses the default for a new table.")
+			}
+		}
 		checkFormatChange(plan, old, d)
 		checkWriter(plan, old, fresh, d)
 	}

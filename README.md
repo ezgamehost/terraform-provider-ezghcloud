@@ -184,7 +184,8 @@ either version with a pipeline write policy. Pipeline definitions keep
 Omit `format_version` to keep the current version on import or refresh.
 Terraform reports the version on the resource and data source. To upgrade
 an existing v2 table, make an explicit Iceberg `upgrade-format-version`
-commit, then remove the setting or set it to 3 and run a fresh plan.
+commit, then set `format_version = 3` and run a fresh plan. A replacement
+creates a new table, which defaults to v2 if the setting is omitted.
 The upgrade is permanent. A conflicting setting stops the plan without
 replacing the table.
 

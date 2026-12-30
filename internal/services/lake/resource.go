@@ -173,12 +173,19 @@ func (r *catalogResource) finishCreate(ctx context.Context, m model, state *tfsd
 		if known(target) {
 			table.Target = target
 		}
-		if known(format) && !format.Equal(table.FormatVersion) {
-			d.AddWarning("Lake table created with a different Iceberg format", fmt.Sprintf("Table %s reports v%d. Refresh and reconcile format_version before proceeding.", b.ID.ValueString(), table.FormatVersion.ValueInt64()))
-			table.FormatVersion = format
-		}
+		table.reconcileFormat(format, d)
 	}
 	savePending(ctx, state, m, d)
+}
+
+// A concurrent Iceberg upgrade can land after the last live check. After
+// a successful write Terraform requires the known plan value. The next
+// ordinary Read always records the actual version.
+func (t *tableModel) reconcileFormat(planned types.Int64, d *diag.Diagnostics) {
+	if known(planned) && !planned.Equal(t.FormatVersion) {
+		d.AddWarning("Lake table format changed during apply", fmt.Sprintf("Table %s reports v%d. Refresh and reconcile format_version before proceeding.", t.ID.ValueString(), t.FormatVersion.ValueInt64()))
+		t.FormatVersion = planned
+	}
 }
 
 func (r *catalogResource) maintenance(ctx context.Context, desired, prior *tableModel) error {
@@ -304,6 +311,17 @@ func (r *catalogResource) Update(ctx context.Context, req resource.UpdateRequest
 	if table.Columns.Equal(old.Columns) && table.History.Equal(old.History) && table.Target.Equal(old.Target) {
 		d.Append(resp.State.Set(ctx, prior)...)
 		return
+	}
+	if known(old.FormatVersion) {
+		live, err := r.get(ctx, r.client, old.base(), false)
+		if err != nil {
+			report(d, err)
+			return
+		}
+		if old.FormatVersion.ValueInt64() != live.tableFormat() {
+			report(d, errors.New("the Iceberg format changed after planning, refresh and review the table before updating it"))
+			return
+		}
 	}
 	if err := r.schema(ctx, table, prior, &resp.State, d); err != nil {
 		report(d, err)

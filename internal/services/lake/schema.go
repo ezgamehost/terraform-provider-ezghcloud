@@ -135,8 +135,8 @@ func (k kind) attributes() map[string]schema.Attribute {
 		a["namespace_name"] = immutable("Namespace to use in qualified SQL names.")
 		a["table_uuid"] = immutable("Iceberg table UUID.")
 		a["format_version"] = schema.Int64Attribute{
-			Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-			Description: "Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omit to use v2 on creation or keep an existing table's current version. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.",
+			Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseNonNullStateForUnknown()},
+			Description: "Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omission keeps an existing table's current version but defaults to v2 on creation, including replacement. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.",
 		}
 		a["storage_mode"] = immutable("Storage mode inherited from the table bucket.")
 		a["schema_id"] = schema.Int64Attribute{Computed: true, Description: "Current Iceberg schema ID."}

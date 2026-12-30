@@ -13,6 +13,8 @@ import (
 	"github.com/ezgamehost/terraform-provider-ezghcloud/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -234,7 +236,28 @@ func TestRefreshIcebergTable(t *testing.T) {
 	}
 }
 
-func TestLakeUpgradeDuringCreateKeepsIdentityAndBlocksStaleDelete(t *testing.T) {
+// Before the format attribute existed, upgraded state could contain a null
+// version with refresh disabled. The next apply must be free to discover it.
+func TestLakeFormatPlanLegacyState(t *testing.T) {
+	t.Parallel()
+	field := tableKind.attributes()["format_version"].(schema.Int64Attribute)
+	for _, previous := range []types.Int64{types.Int64Null(), types.Int64Value(3)} {
+		req := planmodifier.Int64Request{
+			State:      tfsdk.State{Raw: tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})},
+			StateValue: previous, ConfigValue: types.Int64Null(), PlanValue: types.Int64Unknown(),
+		}
+		resp := planmodifier.Int64Response{PlanValue: req.PlanValue}
+		for _, modifier := range field.PlanModifiers {
+			modifier.PlanModifyInt64(t.Context(), req, &resp)
+			req.PlanValue = resp.PlanValue
+		}
+		if resp.Diagnostics.HasError() || previous.IsNull() && !resp.PlanValue.IsUnknown() || !previous.IsNull() && !resp.PlanValue.Equal(previous) {
+			t.Errorf("prior format %s planned as %s: %v", previous, resp.PlanValue, resp.Diagnostics)
+		}
+	}
+}
+
+func TestLakeUpgradeDuringCreateProtectsAgainstStaleChanges(t *testing.T) {
 	t.Parallel()
 	const id = "ltb_aaaaaaaaaaaa"
 	p := client.ProjectPath(testOrg, testProject, "tables", id)
@@ -271,6 +294,16 @@ func TestLakeUpgradeDuringCreateKeepsIdentityAndBlocksStaleDelete(t *testing.T) 
 	r.finishCreate(ctx, m, &state, &d)
 	if d.HasError() || d.WarningsCount() != 1 || m.ID.ValueString() != id || m.FormatVersion.ValueInt64() != 2 {
 		t.Fatalf("completed create did not retain its plan and identity: %v", d)
+	}
+	m.History = types.Int64Value(96)
+	plan := tfsdk.Plan{Schema: schema.Schema}
+	if d := plan.Set(ctx, m); d.HasError() {
+		t.Fatal(d)
+	}
+	update := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{State: state, Plan: plan}, &update)
+	if !update.Diagnostics.HasError() || !strings.Contains(update.Diagnostics[0].Detail(), "format changed") || !update.State.Raw.Equal(state.Raw) {
+		t.Fatalf("stale update did not protect the upgraded table: %v", update.Diagnostics)
 	}
 	del := resource.DeleteResponse{State: state}
 	r.Delete(ctx, resource.DeleteRequest{State: state}, &del)

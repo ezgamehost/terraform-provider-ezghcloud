@@ -43,12 +43,13 @@ type object = map[string]any
 // objects and UUIDs in operations. No call to Object Storage belongs here.
 type fixture struct {
 	sync.Mutex
-	objects          map[string]object
-	mutations        []string
-	count            int
-	refusePolicyOnce bool
-	formatVersion    int
-	writePolicy      object
+	objects              map[string]object
+	mutations            []string
+	count                int
+	refusePolicyOnce     bool
+	formatVersion        int
+	upgradeOnMaintenance bool
+	writePolicy          object
 }
 
 func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +201,10 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.objects[p] = body
+		if f.upgradeOnMaintenance {
+			f.objects[table]["formatVersion"] = 3
+			f.upgradeOnMaintenance = false
+		}
 		write(200, body)
 	case "DELETE " + table, "POST " + table + "/detach":
 		o := f.objects[table]
@@ -374,21 +379,24 @@ resource "terraform_data" "format" { input = 2 }
 		{Config: withVersion("4"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
 		{Config: v2, Check: checkVersion("2")},
 		{Config: v3, PlanOnly: true, ExpectError: regexp.MustCompile("upgrade-format-version")},
-		{Config: base, ConfigPlanChecks: empty, PreConfig: func() {
+		// Upgrade outside Terraform after preflight, during an unrelated
+		// change. The completed write must still match its known plan.
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 84", 1), PreConfig: func() {
 			f.Lock()
 			defer f.Unlock()
-			f.objects[table]["formatVersion"] = 3 // Explicit Iceberg upgrade outside Terraform.
-		}, Check: checkVersion("3")},
+			f.upgradeOnMaintenance = true
+		}, Check: resource.TestCheckResourceAttr(tableResource, "history_hours", "84")},
+		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 84", 1), ConfigPlanChecks: empty, Check: checkVersion("3")},
 		{Config: v2, PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
 		{Config: rename(v2), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)downgrade")},
 		{Config: rename(unknown), PlanOnly: true, ExpectError: regexp.MustCompile("(?i)unknown Iceberg format")},
-		{Config: v3, ConfigPlanChecks: empty},
+		{Config: strings.Replace(v3, "history_hours = 72", "history_hours = 84", 1), ConfigPlanChecks: empty},
 		{Config: base, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
 		{Config: strings.Replace(base, "history_hours = 72", "history_hours = 96", 1), Check: checkVersion("3")},
 	}})
 	f.Lock()
 	defer f.Unlock()
-	want := []string{"POST /table-buckets", "POST /namespaces", "POST /tables", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "DELETE /tables/" + tableID, "DELETE /namespaces/" + namespaceID, "DELETE /table-buckets/" + bucketID}
+	want := []string{"POST /table-buckets", "POST /namespaces", "POST /tables", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "PUT /tables/" + tableID + "/maintenance", "DELETE /tables/" + tableID, "DELETE /namespaces/" + namespaceID, "DELETE /table-buckets/" + bucketID}
 	if !reflect.DeepEqual(f.mutations, want) {
 		t.Fatalf("unexpected Lake changes: %v", f.mutations)
 	}
