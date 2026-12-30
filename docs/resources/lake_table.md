@@ -42,7 +42,7 @@ resource "ezghcloud_lake_table" "example" {
 
 ### Optional
 
-- `format_version` (Number) Iceberg format for a new table, 2 or 3. Choose 3 for row lineage if v3 is enabled for your project and supported by your clients. Omission keeps an existing table's current version but defaults to v2 on creation, including replacement. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.
+- `format_version` (Number) Iceberg format, 2 or 3. New tables, including replacements, default to v3 with row lineage. Set 2 for writers that require v2. Omission preserves the current format on existing tables. To upgrade v2 to v3, make a separate Iceberg upgrade-format-version commit, then refresh. Downgrades are unsupported.
 - `history_hours` (Number) Snapshot retention in hours, 24 to 720. Lake starts at 24. Omit to keep the current value.
 - `operation_timeout` (String) Maximum wait per change, including the operation and subsequent reads. Defaults to 30m.
 - `partition_by` (Attributes) One partition transform for an append table. Use partition_by_day for day partitioning. Omit both to leave the table unpartitioned. Changing it requires replacement. (see [below for nested schema](#nestedatt--partition_by))

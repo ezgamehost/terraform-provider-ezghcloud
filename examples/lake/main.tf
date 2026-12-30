@@ -2,7 +2,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.26.0"
+      version = "~> 0.27.0"
     }
   }
 }
@@ -40,8 +40,8 @@ resource "ezghcloud_lake_table" "orders" {
   namespace_id = ezghcloud_lake_namespace.app.id
   name         = "orders"
 
-  # Uncomment before the first apply for row lineage. All clients must support v3.
-  # format_version = 3
+  # New tables default to v3. Uncomment before creation for writers that require v2.
+  # format_version = 2
 
   columns = [
     { name = "event_id", type = "string", required = true },

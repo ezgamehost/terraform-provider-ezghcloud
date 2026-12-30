@@ -16,8 +16,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 const (
@@ -115,13 +117,10 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		o["tableBucketId"] = bucketID
 		write(201, o)
 	case "POST " + root + "/tables":
-		want := 4
-		if f.formatVersion != 0 {
-			want++
-			if body["formatVersion"] != float64(f.formatVersion) {
-				bad()
-				return
-			}
+		want := 5
+		if body["formatVersion"] != float64(f.formatVersion) {
+			bad()
+			return
 		}
 		if f.writePolicy != nil {
 			want++
@@ -162,11 +161,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			o["writerStatus"], o["writerPipelineId"], o["writerGeneration"] = "unmaintained", nil, 1
 		}
 		o["columns"], o["partitionBy"], o["schemaId"] = cols, body["partitionBy"], 0
-		if f.formatVersion != 0 {
-			o["formatVersion"] = f.formatVersion
-		} else if body["name"] == "nested" {
-			o["formatVersion"] = 2
-		}
+		o["formatVersion"] = f.formatVersion
 		o["namespaceId"], o["namespaceName"], o["tableBucketId"] = namespaceID, "app", bucketID
 		o["tableUuid"], o["storageMode"] = "019c4d97-0c33-71de-8f8a-aadd299a22fb", f.objects[bucket]["storageMode"]
 		o["metadataRevision"], o["snapshotId"] = 1, nil
@@ -296,7 +291,7 @@ func TestMain(m *testing.M) {
 
 func setup(t *testing.T) (*fixture, string) {
 	t.Helper()
-	f := &fixture{objects: make(map[string]object)}
+	f := &fixture{objects: make(map[string]object), formatVersion: 3}
 	s := httptest.NewServer(f)
 	t.Cleanup(s.Close)
 	return f, fmt.Sprintf(`provider "ezghcloud" {
@@ -347,7 +342,7 @@ func TestAccLakeNestedLifecycle(t *testing.T) {
 			resource.TestCheckResourceAttr(tableResource, "partition_by.transform", "bucket[16]"),
 			resource.TestCheckResourceAttr(tableResource, "field_ids.id", "8"),
 			resource.TestCheckResourceAttr("data."+tableResource, "partition_by.column", "id"),
-			resource.TestCheckResourceAttr("data."+tableResource, "format_version", "2"))},
+			resource.TestCheckResourceAttr("data."+tableResource, "format_version", "3"))},
 		{Config: added, Check: resource.TestCheckResourceAttr(tableResource, "field_ids.labels", "9")},
 		{Config: added, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
 		{Config: added, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
@@ -377,7 +372,11 @@ resource "terraform_data" "format" { input = 2 }
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
 		{Config: withVersion("1"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
 		{Config: withVersion("4"), PlanOnly: true, ExpectError: regexp.MustCompile("2 or 3")},
+		// An expression unknown during planning may still request v2 at apply.
+		{Config: unknown, Check: checkVersion("2")},
 		{Config: v2, Check: checkVersion("2")},
+		{Config: base, ResourceName: tableResource, ImportState: true, ImportStateId: org + "/" + project + "/" + tableID, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"operation_id"}},
+		{Config: base, ConfigPlanChecks: empty, Check: checkVersion("2")},
 		{Config: v3, PlanOnly: true, ExpectError: regexp.MustCompile("upgrade-format-version")},
 		// Upgrade outside Terraform after preflight, during an unrelated
 		// change. The completed write must still match its known plan.
@@ -413,13 +412,15 @@ func TestAccLakeLifecycle(t *testing.T) {
 	}
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{
-			{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+			{Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectKnownValue(tableResource, tfjsonpath.New("format_version"), knownvalue.Int64Exact(3)),
+			}}, Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr(bucketResource, "storage_mode", "managed"),
 				resource.TestCheckResourceAttr("data."+bucketResource, "name", "events"),
 				resource.TestCheckResourceAttr("data."+namespaceResource, "table_bucket_id", bucketID),
 				resource.TestCheckResourceAttr("data."+tableResource, "namespace_id", namespaceID),
-				resource.TestCheckResourceAttr(tableResource, "format_version", "2"),
-				resource.TestCheckResourceAttr("data."+tableResource, "format_version", "2"),
+				resource.TestCheckResourceAttr(tableResource, "format_version", "3"),
+				resource.TestCheckResourceAttr("data."+tableResource, "format_version", "3"),
 				resource.TestCheckResourceAttr(tableResource, "target_file_size_mib", "128"),
 				resource.TestCheckResourceAttr(tableResource, "history_hours", "72"),
 				resource.TestCheckResourceAttr(tableResource, "columns.1.required", "false"),
@@ -504,13 +505,23 @@ func TestAccLakeCustomerDetach(t *testing.T) {
 
 func TestAccLakeUnpartitionedReplacement(t *testing.T) {
 	t.Parallel()
-	_, cfg := setup(t)
+	f, cfg := setup(t)
+	f.formatVersion = 2
+	legacy := strings.Replace(cfg, "history_hours = 72", "history_hours = 72\n  format_version = 2", 1)
 	unpartitioned := strings.Replace(strings.Replace(cfg, `name = "orders"`, `name = "unpartitioned"`, 1), `  partition_by_day = "ts"`, "", 1)
 	omit := strings.Replace(unpartitioned, "  history_hours = 72", "", 1)
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
-		{Config: cfg},
-		{Config: unpartitioned, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(tableResource, plancheck.ResourceActionDestroyBeforeCreate)}},
-			Check: resource.TestCheckNoResourceAttr(tableResource, "partition_by_day")},
+		{Config: legacy, Check: resource.TestCheckResourceAttr(tableResource, "format_version", "2")},
+		{Config: unpartitioned, PreConfig: func() {
+			f.Lock()
+			defer f.Unlock()
+			f.formatVersion = 3
+		}, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction(tableResource, plancheck.ResourceActionDestroyBeforeCreate),
+			plancheck.ExpectKnownValue(tableResource, tfjsonpath.New("format_version"), knownvalue.Int64Exact(3)),
+		}}, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckNoResourceAttr(tableResource, "partition_by_day"),
+			resource.TestCheckResourceAttr(tableResource, "format_version", "3"))},
 		{Config: omit, Check: resource.TestCheckResourceAttr(tableResource, "history_hours", "72")},
 	}})
 }

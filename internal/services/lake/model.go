@@ -297,18 +297,28 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		return
 	}
 	fresh := creating || !plan.Project.Equal(old.Project) || !plan.NamespaceID.Equal(old.NamespaceID) || !plan.Name.Equal(old.Name) || !plan.Partition.Equal(old.Partition) || !plan.PartitionBy.Equal(old.PartitionBy)
+	// Terraform plans a replacement again with null state. Only default a
+	// genuinely omitted format on that pass or on an initial create. An
+	// unknown expression may still resolve to an explicit v2 choice.
+	if fresh {
+		var configured types.Int64
+		d.Append(req.Config.GetAttribute(ctx, path.Root("format_version"), &configured)...)
+		if d.HasError() {
+			return
+		}
+		if configured.IsNull() {
+			if creating {
+				d.Append(resp.Plan.SetAttribute(ctx, path.Root("format_version"), types.Int64Value(3))...)
+			} else if old.FormatVersion.ValueInt64() == 2 {
+				d.AddAttributeWarning(path.Root("format_version"), "Replacement defaults to Iceberg v3", "Set format_version = 2 to keep v2 on the new table if your writers require it. A v3 table cannot be downgraded.")
+			}
+		}
+	}
 	if !creating {
 		// Terraform can delete the original before resolving a replacement's
 		// inputs. Check the format while the original is still in state.
 		if fresh && plan.FormatVersion.IsUnknown() {
 			d.AddAttributeError(path.Root("format_version"), "Unknown Iceberg format", "Resolve format_version before replacing the table, or omit it to use the default for a new table.")
-		}
-		if fresh && old.FormatVersion.ValueInt64() == 3 {
-			var configured types.Int64
-			d.Append(req.Config.GetAttribute(ctx, path.Root("format_version"), &configured)...)
-			if configured.IsNull() && !d.HasError() {
-				d.AddAttributeWarning(path.Root("format_version"), "Replacement defaults to Iceberg v2", "Set format_version = 3 to keep row lineage on the new table. Omitting it uses the default for a new table.")
-			}
 		}
 		checkFormatChange(plan, old, d)
 		checkWriter(plan, old, fresh, d)

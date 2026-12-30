@@ -33,13 +33,11 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 	case *namespaceModel:
 		body["tableBucketId"] = v.TableBucketID.ValueString()
 	case *tableModel:
-		if known(v.FormatVersion) {
-			if !validFormatVersion(v.FormatVersion.ValueInt64()) {
-				d.AddAttributeError(path.Root("format_version"), "Invalid Lake configuration", "Choose Iceberg format version 2 or 3.")
-				return nil
-			}
-			body["formatVersion"] = v.FormatVersion.ValueInt64()
+		if !known(v.FormatVersion) || !validFormatVersion(v.FormatVersion.ValueInt64()) {
+			d.AddAttributeError(path.Root("format_version"), "Invalid Lake configuration", "Choose Iceberg format version 2 or 3.")
+			return nil
 		}
+		body["formatVersion"] = v.FormatVersion.ValueInt64()
 		cols, ok := columns(ctx, v.Columns, d)
 		if !ok {
 			d.AddError("Unknown Lake columns", "The complete schema must be known when creating a table.")

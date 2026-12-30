@@ -61,7 +61,6 @@ func TestAccLakeMergeTable(t *testing.T) {
 	t.Parallel()
 	f, base := setup(t)
 	f.writePolicy = object{"mode": "merge", "key": []any{"id"}}
-	f.formatVersion = 3
 	cfg := strings.Replace(base, `{ name = "id", type = "long" }`, `{ name = "id", type = "long", required = true }`, 1)
 	cfg = strings.Replace(cfg, `partition_by_day = "ts"`, `write_policy = {mode = "merge", key = ["id"]}`, 1)
 	cfg = strings.Replace(cfg, `name = "orders"`, `name = "unpartitioned"`, 1)
