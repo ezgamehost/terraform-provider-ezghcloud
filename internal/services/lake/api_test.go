@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -193,10 +194,43 @@ func TestMaintenanceCompareAndSwap(t *testing.T) {
 	}
 }
 
+func TestRefreshIcebergTable(t *testing.T) {
+	t.Parallel()
+	const id = "ltb_444444444444"
+	b := identity{ID: types.StringValue(id), Org: types.StringValue(testOrg), Project: types.StringValue(testProject)}
+	v := record{ID: id, OrganizationID: testOrg, ProjectID: testProject, Name: "events", Region: "us-west-1",
+		ResourceName: "ezgh:us-west-1:" + testOrg + ":" + testProject + ":" + id, Status: "active",
+		StorageMode: "managed", NamespaceID: "lns_555555555555", NamespaceName: "shop", TableBucketID: testBucket}
+	v.Columns = []column{
+		{Name: "details", Type: "struct<items:list<struct<sku:string>>,prices:map<string,decimal(12,2)>>", FieldID: 1},
+		{Name: "id", Type: "long", FieldID: 8, Required: true},
+		{Name: "ts", Type: "timestamptz", FieldID: 9, Required: true},
+	}
+	for _, parts := range [][]transform{nil, {{"id", "bucket[16]"}}, {{"ts", "year"}}, {{"ts", "hour"}}, {{"ts", "month"}}, {{"ts", "day"}}} {
+		v.PartitionBy = parts
+		if e := tableKind.validate(&v, &b); e != nil {
+			t.Errorf("refresh %v: %v", parts, e)
+		}
+	}
+	for _, parts := range [][]transform{{{"id", "bucket[0]"}}, {{"id", "bucket[1025]"}}, {{"id", "bucket[04]"}}, {{"id", "month"}}, {{"ts", "bucket[16]"}}, {{"ts", "truncate"}}, {{"ts", "day"}, {"id", "bucket[16]"}}} {
+		v.PartitionBy = parts
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid partition %v", parts)
+		}
+	}
+	v.PartitionBy = nil
+	for _, wrong := range []int64{0, 2, 7, 9} {
+		v.Columns[1].FieldID = wrong
+		if tableKind.validate(&v, &b) == nil {
+			t.Errorf("accepted invalid field ID %d", wrong)
+		}
+	}
+}
+
 func TestSchemaChanges(t *testing.T) {
 	t.Parallel()
 	old := []column{{Name: "ts", Type: "timestamptz", Required: true, FieldID: 1}, {Name: "id", Type: "long", FieldID: 2}}
-	if err := validColumns(old, "ts"); err != nil {
+	if err := validateColumns(old, []transform{{"ts", "day"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	before := append([]column(nil), old...)
@@ -217,8 +251,31 @@ func TestSchemaChanges(t *testing.T) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if validColumns(old, "id") == nil || validColumns(old, "missing") == nil || validColumns(append(old, old[0]), "") == nil {
+	if validateColumns(old, []transform{{"id", "day"}}, true) == nil || validateColumns(old, []transform{{"missing", "day"}}, true) == nil || validateColumns(append(old, old[0]), nil, false) == nil {
 		t.Fatal("accepted invalid partition or duplicate column")
+	}
+}
+
+func TestNestedColumnBoundaries(t *testing.T) {
+	t.Parallel()
+	col := func(typ string) []column { return []column{{Name: "payload", Type: typ}} }
+	for _, bad := range []string{"struct<a:int,a:long>", "list<decimal(12,02)>", "struct<>", "map<int,long>", "list<list<list<list<list<int>>>>>", "list<int>,long"} {
+		if validateColumns(col(bad), nil, false) == nil {
+			t.Errorf("accepted invalid nested type %s", bad)
+		}
+	}
+	cols := col("list<map<string,list<struct<id:long>>>>")
+	if (writePolicy{Mode: "replaceAll"}).validate(cols, nil) == nil || validType(cols[0].Type) {
+		t.Fatal("accepted nested type in a pipeline")
+	}
+	for i := 0; i < 122; i++ {
+		cols = append(cols, column{Name: "x" + strconv.Itoa(i), Type: "int"})
+	}
+	if err := validateColumns(cols, nil, false); err != nil {
+		t.Fatalf("128 fields: %v", err)
+	}
+	if validateColumns(append(cols, column{Name: "extra", Type: "int"}), nil, false) == nil {
+		t.Fatal("accepted 129 field IDs")
 	}
 }
 

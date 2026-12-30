@@ -31,13 +31,15 @@ data "ezghcloud_lake_table" "example" {
 
 - `columns` (List of Object) Ordered Iceberg columns with name, type and required. (see [below for nested schema](#nestedatt--columns))
 - `field_ids` (Map of Number) Iceberg field IDs keyed by column name.
+- `format_version` (Number) Iceberg table format version.
 - `history_hours` (Number) Current snapshot retention in hours.
 - `metadata_revision` (Number) Current metadata revision.
 - `name` (String) Lowercase SQL identifier of 1 to 63 letters, digits or underscores, starting with a letter.
 - `namespace_id` (String) Lake namespace (lns_).
 - `namespace_name` (String) Namespace to use in qualified SQL names.
 - `organization_id` (String) Organization managed by the configured provider.
-- `partition_by_day` (String) Timestamp column for UTC day partitioning, or null for an unpartitioned table.
+- `partition_by` (Object) Column and transform for year, month, hour or bucket partitions. Null for day and unpartitioned tables. (see [below for nested schema](#nestedatt--partition_by))
+- `partition_by_day` (String) UTC day partition column, or null when using a different partition layout.
 - `region` (String) Lake region.
 - `resource_name` (String) Full Lake resource name for IAM policies.
 - `schema_id` (Number) Current Iceberg schema ID.
@@ -60,6 +62,15 @@ Read-Only:
 - `name` (String)
 - `required` (Boolean)
 - `type` (String)
+
+
+<a id="nestedatt--partition_by"></a>
+### Nested Schema for `partition_by`
+
+Read-Only:
+
+- `column` (String)
+- `transform` (String)
 
 
 <a id="nestedatt--write_policy"></a>

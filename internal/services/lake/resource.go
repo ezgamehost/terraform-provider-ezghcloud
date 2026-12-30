@@ -48,9 +48,20 @@ func createBody(ctx context.Context, m model, d *diag.Diagnostics) map[string]an
 			}
 			body["writePolicy"] = p
 		}
-		parts := []transform{}
-		if known(v.Partition) {
-			parts = append(parts, transform{Column: v.Partition.ValueString(), Transform: "day"})
+		parts, ready := v.partitions(d)
+		if !ready {
+			if !d.HasError() {
+				d.AddError("Unknown Lake partition", "The partition specification must be known when creating a table.")
+			}
+			return nil
+		}
+		if err := validateColumns(cols, parts, false); err != nil {
+			d.AddAttributeError(path.Root("columns"), "Invalid Lake schema", err.Error())
+			return nil
+		}
+		if err := checkPartitionName(cols, parts); err != nil {
+			d.AddAttributeError(path.Root("columns"), "Invalid Lake schema", err.Error())
+			return nil
 		}
 		body["namespaceId"], body["columns"], body["partitionBy"] = v.NamespaceID.ValueString(), cols, parts
 	}
@@ -220,10 +231,13 @@ func (r *catalogResource) schema(ctx context.Context, desired *tableModel, previ
 	if len(current.Columns) != len(old) || compatible(old, current.Columns) != nil || current.SchemaID != prior.SchemaID.ValueInt64() {
 		return errors.New("the Lake schema changed after planning, refresh and create a new plan")
 	}
+	if err := validateColumns(current.Columns, current.PartitionBy, true); err != nil {
+		return fmt.Errorf("refresh the Lake schema and create a new plan: %w", err)
+	}
+	if err := checkPartitionName(next[len(old):], current.PartitionBy); err != nil {
+		return err
+	}
 	for i, c := range current.Columns {
-		if c.FieldID != int64(i+1) {
-			return errors.New("the field IDs changed after planning, refresh and create a new plan")
-		}
 		next[i].FieldID = c.FieldID
 	}
 	out, err = mutate(ctx, r.client, "PUT", p, map[string]any{"columns": next}, out.Header.Get("ETag"))

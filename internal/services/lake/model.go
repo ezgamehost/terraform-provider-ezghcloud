@@ -3,7 +3,6 @@ package lake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,6 +56,7 @@ type tableFields struct {
 	FieldIDs      types.Map    `tfsdk:"field_ids"`
 	Columns       types.List   `tfsdk:"columns"`
 	Partition     types.String `tfsdk:"partition_by_day"`
+	PartitionBy   types.Object `tfsdk:"partition_by"`
 	History       types.Int64  `tfsdk:"history_hours"`
 	Target        types.Int64  `tfsdk:"target_file_size_mib"`
 }
@@ -68,6 +68,7 @@ type tableLookup struct {
 	tableFields
 	SnapshotID       types.String `tfsdk:"snapshot_id"`
 	MetadataRevision types.Int64  `tfsdk:"metadata_revision"`
+	FormatVersion    types.Int64  `tfsdk:"format_version"`
 }
 
 type model interface{ base() *identity }
@@ -171,26 +172,6 @@ func validType(t string) bool {
 	return p <= 38 && s <= p
 }
 
-func validColumns(cols []column, day string) error {
-	if len(cols) < 1 || len(cols) > 128 {
-		return errors.New("provide 1 to 128 columns")
-	}
-	names := map[string]column{}
-	for i, c := range cols {
-		if !namePattern.MatchString(c.Name) || names[c.Name].Name != "" {
-			return fmt.Errorf("column %d needs a unique lowercase SQL identifier", i+1)
-		}
-		if !validType(c.Type) {
-			return fmt.Errorf("column %d has an unsupported Iceberg type", i+1)
-		}
-		names[c.Name] = c
-	}
-	if day != "" && (len(day) > 59 || names[day].Type != "timestamptz" || !names[day].Required) {
-		return errors.New("partition_by_day must name a required timestamptz column of at most 59 characters")
-	}
-	return nil
-}
-
 // Comparing without IDs is safe only for an ordered prefix. Retain the actual
 // assigned IDs when preparing the schema PUT.
 func compatible(old, next []column) error {
@@ -278,11 +259,12 @@ func (r *catalogResource) ValidateConfig(ctx context.Context, req resource.Valid
 		if known(v.Target) && (v.Target.ValueInt64() < 16 || v.Target.ValueInt64() > 128) {
 			invalid("target_file_size_mib", "Choose 16 to 128 MiB.")
 		}
+		parts, ready := v.partitions(d)
 		if cols, ok := columns(ctx, v.Columns, d); ok {
-			if e := validColumns(cols, v.Partition.ValueString()); e != nil {
+			if e := validateColumns(cols, parts, false); e != nil {
 				invalid("columns", e.Error())
 			}
-			if known(v.WritePolicy) && !v.Partition.IsUnknown() {
+			if known(v.WritePolicy) && ready {
 				_, _ = v.policy(ctx, cols, d)
 			}
 		}
@@ -298,20 +280,33 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		connectionPlan(ctx, req, resp)
 		return
 	}
-	if r.kind != tableKind || req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+	if r.kind != tableKind || req.Plan.Raw.IsNull() {
 		return
 	}
 	plan, old := &tableModel{}, &tableModel{}
 	d := &resp.Diagnostics
 	d.Append(req.Plan.Get(ctx, plan)...)
-	d.Append(req.State.Get(ctx, old)...)
+	creating := req.State.Raw.IsNull()
+	if !creating {
+		d.Append(req.State.Get(ctx, old)...)
+	}
 	if d.HasError() {
 		return
 	}
-	replacing := !plan.Project.Equal(old.Project) || !plan.NamespaceID.Equal(old.NamespaceID) || !plan.Name.Equal(old.Name) || !plan.Partition.Equal(old.Partition)
-	checkWriter(plan, old, replacing, d)
-	// A replacement creates a fresh schema.
-	if replacing || d.HasError() {
+	fresh := creating || !plan.Project.Equal(old.Project) || !plan.NamespaceID.Equal(old.NamespaceID) || !plan.Name.Equal(old.Name) || !plan.Partition.Equal(old.Partition) || !plan.PartitionBy.Equal(old.PartitionBy)
+	if !creating {
+		checkWriter(plan, old, fresh, d)
+	}
+	if d.HasError() {
+		return
+	}
+	// Reject invalid replacement schemas during planning, before Terraform
+	// can destroy the old table. Only unchanged in-place columns can retain
+	// an existing name collision on a legacy day table.
+	if fresh {
+		if next, ok := columns(ctx, plan.Columns, d); ok {
+			plan.checkNewNames(next, d)
+		}
 		return
 	}
 	// Terraform proposes null for an omitted nested object with required
@@ -328,6 +323,16 @@ func (r *catalogResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	if ok && ok2 {
 		if err := compatible(before, next); err != nil {
 			d.AddAttributeError(path.Root("columns"), "Unsupported Lake schema change", err.Error()+". Add nullable columns at the end or create a separate table.")
+		} else {
+			plan.checkNewNames(next[len(before):], d)
+		}
+	}
+}
+
+func (t *tableModel) checkNewNames(cols []column, d *diag.Diagnostics) {
+	if parts, ready := t.partitions(d); ready {
+		if err := checkPartitionName(cols, parts); err != nil {
+			d.AddAttributeError(path.Root("columns"), "Invalid Lake schema", err.Error())
 		}
 	}
 }
