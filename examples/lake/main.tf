@@ -2,7 +2,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.20.0"
+      version = "~> 0.26.0"
     }
   }
 }
@@ -39,6 +39,9 @@ resource "ezghcloud_lake_table" "orders" {
   project_id   = var.project_id
   namespace_id = ezghcloud_lake_namespace.app.id
   name         = "orders"
+
+  # Uncomment before the first apply for row lineage. All clients must support v3.
+  # format_version = 3
 
   columns = [
     { name = "event_id", type = "string", required = true },

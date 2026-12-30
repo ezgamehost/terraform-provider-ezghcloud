@@ -10,7 +10,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.25.0"
+      version = "~> 0.26.0"
     }
   }
 }
@@ -176,11 +176,11 @@ existing EZGH Object Storage bucket instead. Choose the storage mode before
 creating the table. Changing it requires replacement. Use a prefixed project
 ID (`prj_`) in both the configuration and import command.
 
-Lake creates Iceberg v2 tables by default. Set `format_version = 3` on a
-new [table](docs/resources/lake_table.md) for row lineage if v3 is enabled
-for your project and supported by your readers and writers. You can choose
-either version with a pipeline write policy. Pipeline definitions keep
-`"formatVersion": 1`.
+Lake creates Iceberg v2 tables by default. Starting with provider v0.26.0,
+set `format_version = 3` on a new [table](docs/resources/lake_table.md) for
+row lineage. Confirm your readers and writers support v3 first. Both table
+formats support pipeline write policies. Keep `"formatVersion": 1` in the
+pipeline definition.
 
 Omit `format_version` to keep the current version on import or refresh.
 Terraform reports the version on the resource and data source. To upgrade

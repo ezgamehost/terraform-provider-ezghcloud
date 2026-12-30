@@ -3,7 +3,7 @@ terraform {
   required_providers {
     ezghcloud = {
       source  = "tf.ezghcloud.com/ezgamehost/ezghcloud"
-      version = "~> 0.22.0"
+      version = "~> 0.26.0"
     }
   }
 }
